@@ -2775,3 +2775,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Verified independent counters on two existing key mappings after a live mixin install on stock Java 21. Installed AppleSkin in the same world.
 - Resolved already-loaded Mixin targets from modules visible to the game. The test client had two classes named Minecraft in separate classloaders. After reopening the AppleSkin save, the field probe changed the instance in the game's loader.
 - Identified the official Essential archive's ModLauncher transformation service in its descriptor and reported that phase in the catalog. The embedded-payload probe prepared multiple targets and still encountered unsupported interface and schema changes.
+
+## 2026-12-07 — Dedicated pack sync and web map
+
+- Added pre-join HTTPS manifest discovery after reproducing a registry mismatch on a real dedicated NeoForge server. Verified consent, relaunch, and reconnect with two independent client profiles.
+- Added per-server managed files and rollback journals for mods and configs. Verified revision updates, unrelated AppleSkin retention, and failure recovery.
+- Added the loopback web service and its angled browser map for saved chunks. Verified a tile update from a saved block change, a Nether view, persistence after restart, and password-protected access.
+- Published operator instructions, trust guidance, and a Linux admin panel handoff prompt.

@@ -1,0 +1,273 @@
+package dev.modreloader.client;
+
+import dev.modreloader.launch.Relauncher;
+import dev.modreloader.ModReloader;
+import dev.modreloader.pack.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
+import net.neoforged.fml.ModList;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.util.List;
+
+public final class PackJoin {
+    private static boolean bypass;
+    private static boolean startupChecked;
+    private static int checkTicks;
+    private static String lastNotice = "";
+    private static String resuming;
+    private static int resumeTicks;
+    private static final String RESUME = "modreloader/pack/resume.txt";
+    private record Endpoint(URI uri, boolean configured) {}
+
+    private PackJoin() {}
+
+    public static boolean begin(Screen parent, Minecraft mc, ServerAddress address, ServerData data, boolean quickPlay) {
+        if (bypass || data.isLan() || data.isRealm()) return false;
+        Endpoint resolved;
+        try { resolved = endpoint(mc, address); } catch (IOException | IllegalArgumentException failure) {
+            error(mc, parent, failure.getMessage());
+            return true;
+        }
+        URI endpoint = resolved.uri();
+        ModReloader.LOGGER.debug("[MCM8] Checking server pack on {}", endpoint.getHost());
+        var screen = new Status(parent, "Checking server pack…");
+        mc.setScreen(screen);
+        Thread.startVirtualThread(() -> {
+            try {
+                var tx = new PackTransaction(mc.gameDirectory.toPath());
+                var state = tx.state();
+                byte[] bytes;
+                try {
+                    bytes = PackHttp.manifest(endpoint);
+                } catch (IOException failure) {
+                    if (resolved.configured() || state.server().equals(endpoint.toString())) throw failure;
+                    ModReloader.LOGGER.debug("[MCM8] No pack manifest for {}: {}", endpoint.getHost(), failure.toString());
+                    bytes = null;
+                }
+                if (bytes == null) {
+                    if (resolved.configured() || state.server().equals(endpoint.toString()))
+                        throw new IOException("The configured pack endpoint is unavailable.");
+                    mc.execute(() -> { if (mc.screen == screen) connect(parent, mc, address, data, quickPlay); });
+                    return;
+                }
+                var manifest = PackManifest.parse(bytes);
+                if (!state.server().isBlank() && !state.server().equals(endpoint.toString()) && !state.files().isEmpty())
+                    throw new IOException("This instance manages a different server pack. Use a separate Minecraft instance for this server.");
+                boolean sameServer = state.server().equals(endpoint.toString());
+                boolean optional = sameServer && state.optional();
+                List<PackManifest.Entry> changed = tx.changes(manifest, endpoint, optional);
+                boolean freshMatch = changed.isEmpty() && state.files().isEmpty()
+                        && manifest.files().stream().noneMatch(PackManifest.Entry::optional);
+                if (freshMatch && !tx.matches(state, endpoint.toString(), manifest, optional)) {
+                    tx.setState(new PackTransaction.State(endpoint.toString(), manifest.revision(),
+                            List.of(), sameServer && state.trusted(), optional));
+                }
+                mc.execute(() -> {
+                    if (mc.screen != screen) return;
+                    if (changed.isEmpty() && (tx.matches(state, endpoint.toString(), manifest, optional)
+                            || freshMatch)) {
+                        connect(parent, mc, address, data, quickPlay);
+                    } else if (sameServer && state.trusted()) {
+                        install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional);
+                    } else {
+                        mc.setScreen(new PackConsent(parent, data.ip, manifest, state.files(), (trust, extras) ->
+                                install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, trust, extras)));
+                    }
+                });
+            } catch (IOException | RuntimeException failure) {
+                mc.execute(() -> { if (mc.screen == screen) error(mc, parent, failure.getMessage()); });
+            }
+        });
+        return true;
+    }
+
+    static boolean revoke(Minecraft mc) {
+        try {
+            var tx = new PackTransaction(mc.gameDirectory.toPath());
+            var state = tx.state();
+            tx.setState(new PackTransaction.State(state.server(), state.revision(), state.files(), false, state.optional()));
+            return true;
+        } catch (IOException failure) {
+            error(mc, mc.screen, failure.getMessage());
+            return false;
+        }
+    }
+
+    private static void install(Minecraft mc, Screen parent, ServerAddress address, ServerData data,
+                                boolean quickPlay, URI endpoint, PackManifest manifest, PackTransaction tx,
+                                boolean trusted, boolean optional) {
+        var screen = new Status(parent, "Preparing server pack…");
+        screen.installing = true;
+        mc.setScreen(screen);
+        Thread.startVirtualThread(() -> {
+            try {
+                var changed = tx.changes(manifest, endpoint, optional);
+                boolean restart = !changed.isEmpty() || !tx.state().files().isEmpty()
+                        && !tx.state().revision().equals(manifest.revision());
+                tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, entry -> {
+                    if (entry.config()) return;
+                    var installed = ModList.get().getModFileById(entry.id());
+                    if (installed != null) {
+                        try {
+                            var state = tx.state();
+                            var existing = installed.getFile().getFilePath().toAbsolutePath().normalize();
+                            if (state.files().stream().noneMatch(file -> file.id().equals(entry.id())
+                                    && mc.gameDirectory.toPath().resolve(file.target()).toAbsolutePath().normalize().equals(existing)))
+                                throw new IllegalStateException("Unmanaged mod already uses ID " + entry.id());
+                        } catch (IOException failure) { throw new IllegalStateException(failure.getMessage(), failure); }
+                    }
+                }, message -> mc.execute(() -> screen.message = message));
+                if (!restart) {
+                    tx.finish();
+                    mc.execute(() -> connect(parent, mc, address, data, quickPlay));
+                    return;
+                }
+                mc.execute(() -> {
+                    screen.message = "Restarting to apply the server pack…";
+                    Relauncher.saveAndRestartAsync(mc, "MCM8 server pack", () -> {
+                        Files.writeString(tx.safe(RESUME), data.ip);
+                    }, reason -> {
+                        try {
+                            Files.deleteIfExists(tx.safe(RESUME));
+                            tx.rollback();
+                            error(mc, parent, reason);
+                        } catch (IOException failure) {
+                            error(mc, parent, reason + " Recovery needed: " + failure.getMessage());
+                        }
+                    }, () -> {
+                        Files.deleteIfExists(tx.safe(RESUME));
+                        tx.rollback();
+                    });
+                });
+            } catch (IOException | RuntimeException failure) {
+                mc.execute(() -> error(mc, parent, failure.getMessage()));
+            }
+        });
+    }
+
+    static void tick(Minecraft mc) {
+        if (!startupChecked && mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
+            startupChecked = true;
+            try {
+                var tx = new PackTransaction(mc.gameDirectory.toPath());
+                var file = tx.safe(RESUME);
+                if (Files.isRegularFile(file)) {
+                    String address = Files.size(file) < 1024 ? Files.readString(file) : "";
+                    Files.delete(file);
+                    if (ServerAddress.isValidAddress(address)) {
+                        resuming = address;
+                        connect(mc.screen, mc, ServerAddress.parseString(address),
+                                new ServerData(address, address, ServerData.Type.OTHER), false);
+                    } else {
+                        tx.rollback();
+                    }
+                }
+            } catch (IOException | RuntimeException failure) {
+                error(mc, mc.screen, failure.getMessage());
+            }
+        }
+        if (resuming != null) {
+            var server = mc.getCurrentServer();
+            boolean joined = mc.player != null && server != null && resuming.equals(server.ip);
+            if (joined || mc.screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen
+                    || ++resumeTicks > 1200) {
+                resuming = null;
+                Screen parent = mc.screen;
+                Thread.startVirtualThread(() -> {
+                    try {
+                        var tx = new PackTransaction(mc.gameDirectory.toPath());
+                        if (joined) tx.finish();
+                        else {
+                            tx.rollback();
+                            mc.execute(() -> error(mc, parent, "Could not rejoin. Previous pack files restored. Relaunch to reload them."));
+                        }
+                    } catch (IOException failure) {
+                        mc.execute(() -> error(mc, parent, "Pack recovery needed: " + failure.getMessage()));
+                    }
+                });
+            }
+        }
+        if (++checkTicks < 1200) return;
+        checkTicks = 0;
+        ServerData server = mc.getCurrentServer();
+        if (server == null || mc.player == null || server.isLan() || server.isRealm()) return;
+        var connection = mc.getConnection();
+        Thread.startVirtualThread(() -> {
+            try {
+                var endpoint = endpoint(mc, ServerAddress.parseString(server.ip)).uri();
+                var tx = new PackTransaction(mc.gameDirectory.toPath());
+                var state = tx.state();
+                if (!state.server().equals(endpoint.toString())) return;
+                var bytes = PackHttp.manifest(endpoint);
+                if (bytes == null) return;
+                var manifest = PackManifest.parse(bytes);
+                mc.execute(() -> {
+                    if (mc.getConnection() == connection && mc.player != null && !state.revision().equals(manifest.revision())
+                            && !manifest.revision().equals(lastNotice)) {
+                        lastNotice = manifest.revision();
+                        mc.player.displayClientMessage(Component.literal("A server pack update is ready. Rejoin to update."), false);
+                    }
+                });
+            } catch (IOException | RuntimeException ignored) {
+            }
+        });
+    }
+
+    private static Endpoint endpoint(Minecraft mc, ServerAddress address) throws IOException {
+        String host = address.getHost();
+        if (host.contains(":") && !host.startsWith("[")) host = "[" + host + "]";
+        String logical = host + ":" + address.getPort();
+        var settings = mc.gameDirectory.toPath().resolve("config/mcm8-pack-endpoints.properties");
+        if (Files.isRegularFile(settings) && Files.size(settings) <= 16384) {
+            var properties = new java.util.Properties();
+            try (var in = Files.newInputStream(settings)) { properties.load(in); }
+            String custom = properties.getProperty(logical);
+            if (custom != null) return new Endpoint(PackManifest.https(custom), true);
+        }
+        return new Endpoint(PackManifest.https("https://" + host + "/.well-known/mcm8/" + address.getPort() + ".json"), false);
+    }
+
+    private static void connect(Screen parent, Minecraft mc, ServerAddress addr, ServerData data, boolean quickPlay) {
+        bypass = true;
+        try { ConnectScreen.startConnecting(parent, mc, addr, data, quickPlay, null); }
+        finally { bypass = false; }
+    }
+
+    private static void error(Minecraft mc, Screen parent, String message) {
+        mc.setScreen(new ConfirmScreen(answer -> mc.setScreen(parent), Component.literal("MCM8 server pack"),
+                Component.literal(message == null ? "The pack update did not finish." : message),
+                Component.literal("Back"), Component.literal("Close")));
+    }
+
+    private static final class Status extends Screen {
+        private final Screen parent;
+        private String message;
+        private boolean installing;
+
+        Status(Screen parent, String message) {
+            super(Component.literal("MCM8"));
+            this.parent = parent;
+            this.message = message;
+        }
+
+        @Override public void onClose() { if (!installing) minecraft.setScreen(parent); }
+
+        @Override
+        public void render(GuiGraphics gui, int x, int y, float tick) {
+            renderBackground(gui, x, y, tick);
+            gui.drawCenteredString(font, message, width / 2, height / 2, -1);
+            super.render(gui, x, y, tick);
+        }
+    }
+}

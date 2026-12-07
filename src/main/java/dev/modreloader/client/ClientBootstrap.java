@@ -62,6 +62,7 @@ public final class ClientBootstrap {
     }
 
     private static void tick() {
+        PackJoin.tick(Minecraft.getInstance());
         CatalogResume.tick(Minecraft.getInstance());
         CatalogInstall.tick(Minecraft.getInstance());
         SharedCatalog.tick(Minecraft.getInstance());

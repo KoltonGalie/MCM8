@@ -5,6 +5,24 @@
 
 ## MCM8 fork
 
+### Dedicated-server pack sync and web map
+
+MCM8 0.2.0 adds HTTPS preflight, approval, checksum-verified pack and config
+updates, relaunch recovery, and a browser map in the same client/server JAR.
+The Linux test used NeoForge 21.1.265 on Ubuntu under WSL 2 and two separate
+client profiles. Both approved the first pack, relaunched, and rejoined while
+retaining AppleSkin. Both subsequently fetched only the added mod and changed
+config. HTTP failure, a checksum mismatch, and an injected relaunch refusal
+preserved the previous pack.
+
+Chrome rendered saved Overworld and Nether terrain. A saved block change
+updated its tile and survived restart. The final JAR denied anonymous password-
+protected map access and served the viewer with valid credentials. A small
+test server reported 0.6 ms mean tick time with map requests. Large-world and
+concurrent-player performance, online-mode onboarding, and credentialed
+CurseForge downloads still need deployment testing. Managed configs currently
+apply on launch.
+
 NeoForge 21.1.265 adds `/modreloader switch preview|off|on|status <mod-id>`
 for eligible client game-event listeners in this fork. The switch is scoped
 to the current game session. The Gradle build includes focused tests for

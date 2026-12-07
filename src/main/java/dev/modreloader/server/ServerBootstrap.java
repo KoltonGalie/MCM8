@@ -32,8 +32,13 @@ public final class ServerBootstrap {
         installed = true;
         PlatformHooks.install(new ServerPlatformHooks());
         NeoForge.EVENT_BUS.addListener(ReloaderCommands::registerServer);
+        NeoForge.EVENT_BUS.addListener(PackAdmin::register);
         ServerCommands.install();
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> onServerStarted());
+        NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> ServerWeb.start(event.getServer()));
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, event -> ServerWeb.stop());
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class,
+                event -> ServerWeb.tick(event.getServer()));
         installDevEntry();
     }
 

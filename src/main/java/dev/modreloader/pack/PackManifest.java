@@ -1,0 +1,77 @@
+package dev.modreloader.pack;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+public record PackManifest(int schema, String revision, List<Entry> files) {
+    public static final int MAX_MANIFEST = 256 * 1024;
+    public static final long MAX_BATCH = 512L * 1024 * 1024;
+    private static final Gson JSON = new Gson();
+    private static final Set<String> CDNS = Set.of("cdn.modrinth.com", "edge.forgecdn.net",
+            "mediafilez.forgecdn.net", "media.forgecdn.net");
+
+    public record Entry(String id, String kind, String target, String url, String sha256, long size, String version) {
+        public boolean optional() { return "recommended".equals(kind); }
+        public boolean config() { return "config".equals(kind); }
+    }
+
+    public static PackManifest parse(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_MANIFEST) throw new IOException("Pack manifest exceeds its size limit.");
+        try {
+            PackManifest pack = JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), PackManifest.class);
+            if (pack == null || pack.schema != 1 || pack.revision == null
+                    || !pack.revision.matches("[A-Za-z0-9_.-]{1,80}") || pack.files == null || pack.files.size() > 256)
+                throw new IOException("Invalid MCM8 pack manifest.");
+            Set<String> ids = new HashSet<>();
+            Set<String> targets = new HashSet<>();
+            long total = 0;
+            for (var file : pack.files) {
+                if (file == null || file.id == null || !file.id.matches("[a-z0-9_.-]{1,100}") || !ids.add(file.id)
+                        || file.kind == null || !Set.of("required", "recommended", "client", "config").contains(file.kind)
+                        || file.target == null || !validPath(file.target) || !targets.add(file.target.toLowerCase(Locale.ROOT))
+                        || file.sha256 == null || !file.sha256.matches("[a-f0-9]{64}")
+                        || file.version != null && (file.version.length() > 100 || file.version.chars().anyMatch(Character::isISOControl))
+                        || file.size <= 0 || file.size > 128L * 1024 * 1024)
+                    throw new IOException("Invalid or duplicate pack file.");
+                if (file.config() ? !file.target.startsWith("config/") || file.size > 8 * 1024 * 1024
+                        : !file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar"))
+                    throw new IOException("Invalid target for " + file.id);
+                https(file.url);
+                total += file.size;
+            }
+            if (total > MAX_BATCH) throw new IOException("Pack exceeds the download budget.");
+            return new PackManifest(pack.schema, pack.revision, List.copyOf(pack.files));
+        } catch (JsonParseException | IllegalArgumentException e) {
+            throw new IOException("Invalid pack manifest.", e);
+        }
+    }
+
+    static boolean validPath(String path) {
+        return path.length() < 240 && Arrays.stream(path.split("/", -1)).allMatch(segment ->
+                segment.matches("[A-Za-z0-9_][A-Za-z0-9_.+ ()-]*") && !segment.endsWith(".") && !segment.endsWith(" ")
+                && !segment.toLowerCase(Locale.ROOT).matches("(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?"));
+    }
+
+    public static URI https(String value) throws IOException {
+        try {
+            URI uri = URI.create(value);
+            if ("https".equals(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null
+                    && uri.getFragment() == null && uri.getPort() != 0) return uri;
+        } catch (RuntimeException ignored) {
+        }
+        throw new IOException("Pack sources must use HTTPS.");
+    }
+
+    public URI source(Entry entry, URI origin) throws IOException {
+        URI source = https(entry.url());
+        int port = source.getPort() == -1 ? 443 : source.getPort();
+        int originPort = origin.getPort() == -1 ? 443 : origin.getPort();
+        if ((source.getHost().equalsIgnoreCase(origin.getHost()) && port == originPort)
+                || (port == 443 && CDNS.contains(source.getHost().toLowerCase(Locale.ROOT)))) return source;
+        throw new IOException("Unapproved download host for " + entry.id());
+    }
+}

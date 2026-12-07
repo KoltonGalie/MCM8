@@ -12,6 +12,9 @@ Based on NoRestart.
 '''
 authors = "Liu_Mei"
 
+[[mixins]]
+config = "mcm8.mixins.json"
+
 [[dependencies.modreloader]]
 modId = "neoforge"
 type = "required"

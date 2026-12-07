@@ -5,6 +5,15 @@ It adds session-only pause and resume for supported client event listeners,
 with a preview before applying a switch. The existing NoRestart hot-add
 engine and `/modreloader add` remain available.
 
+Dedicated NeoForge servers can publish a versioned client pack and host an
+angled browser map from saved chunks. Install MCM8 on each client before
+joining a managed server. [Dedicated server setup](docs/guides/dedicated-server.md)
+
+**Only accept server packs from people you trust.** Minecraft mods run
+executable code with the game's permissions. HTTPS authenticates the
+configured web origin and checksums verify the advertised bytes. Review the
+files and configs in the first-join prompt before approving them.
+
 1. Put the MCM8 JAR in your NeoForge 1.21.1 instance's `mods` folder and remove any older Neo Live Switch or NoRestart JAR from that instance. They share the `modreloader` ID.
 2. Start the game and join a world. In chat, run `/modreloader switch preview <mod-id>`.
 3. If the preview accepts the mod, use `/modreloader switch off <mod-id>` to pause its supported callbacks and `/modreloader switch on <mod-id>` to resume them. Use `/modreloader switch status <mod-id>` to see the session state.

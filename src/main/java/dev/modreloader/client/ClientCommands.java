@@ -38,6 +38,11 @@ public final class ClientCommands {
             return 1;
         }));
         CatalogCommands.attach(root);
+        root.then(Commands.literal("pack").then(Commands.literal("revoke").executes(context -> {
+            if (!PackJoin.revoke(Minecraft.getInstance())) return 0;
+            context.getSource().sendSuccess(() -> Component.literal("Revoked automatic server pack updates."), false);
+            return 1;
+        })));
         event.getDispatcher().register(root);
     }
 

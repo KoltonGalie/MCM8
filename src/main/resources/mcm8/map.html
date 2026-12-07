@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCM8 World Map</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;background:#111a20;color:#e0ece9}
+*{box-sizing:border-box} body{margin:0} header{position:absolute;z-index:1;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px;background:#18282ef5;width:100%;box-shadow:0 2px 16px #0008}
+button,select,input{font:inherit;border:1px solid #50666b;border-radius:5px;background:#20383c;color:inherit;padding:6px}input{width:88px} canvas{width:100vw;height:100vh;display:block;touch-action:none;cursor:grab} canvas:active{cursor:grabbing} output{color:#adc6c0}
+</style>
+<header><strong>World map</strong><label>Dimension <select id="dimension" aria-label="Dimension"></select></label>
+<form id="locate"><input id="x" type="number" aria-label="Block X" required><input id="z" type="number" aria-label="Block Z" required><button>Go</button></form>
+<button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><output id="status" aria-live="polite"></output></header>
+<canvas aria-label="Angled terrain map"></canvas>
+<script>
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const select=document.querySelector('#dimension'),status=document.querySelector('#status');
+const xInput=document.querySelector('#x'),zInput=document.querySelector('#z');
+let dimensions=[],centerX=0,centerZ=0,scale=6,tiles=new Map(),players=[],stamp=0,request,timer,drag;
+function project(x,z,y=0){
+  return [canvas.clientWidth/2+(x-centerX-z+centerZ)*scale,canvas.clientHeight/2+(x-centerX+z-centerZ)*scale*.48-y*scale*.45];
+}
+function face(points,color){
+  ctx.beginPath();ctx.moveTo(...points[0]);for(const point of points.slice(1))ctx.lineTo(...point);
+  ctx.closePath();ctx.fillStyle=color;ctx.fill();
+}
+function shade(rgb,n){return 'rgb('+[16,8,0].map(bits=>Math.round(((rgb>>bits)&255)*n)).join(',')+')'}
+function draw(){
+  const ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
+  if(canvas.width!==w*ratio||canvas.height!==h*ratio){canvas.width=w*ratio;canvas.height=h*ratio}
+  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+  const cells=new Map(),ordered=[];
+  for(const [key,data] of tiles){
+    if(!data)continue;
+    const [cx,cz]=key.split(',').map(Number);
+    data.colors.forEach((rgb,p)=>{if(!rgb)return;const x=cx*16+(p&15),z=cz*16+(p>>4);
+      const cell={x,z,y:data.heights[p],rgb};cells.set(x+','+z,cell);ordered.push(cell)});
+  }
+  ordered.sort((a,b)=>a.x+a.z-b.x-b.z);
+  const base=cells.get(Math.round(centerX)+','+Math.round(centerZ))?.y??ordered[Math.floor(ordered.length/2)]?.y??0;
+  for(const {x,z,y,rgb} of ordered){
+    const top=y-base,a=project(x,z,top), b=project(x+1,z,top),c=project(x+1,z+1,top),d=project(x,z+1,top);
+    if(cells.get(x+1+','+z)?.y<y)face([b,c,project(x+1,z+1,cells.get(x+1+','+z).y-base),project(x+1,z,cells.get(x+1+','+z).y-base)],shade(rgb,.7));
+    if(cells.get(x+','+(z+1))?.y<y)face([d,c,project(x+1,z+1,cells.get(x+','+(z+1)).y-base),project(x,z+1,cells.get(x+','+(z+1)).y-base)],shade(rgb,.83));
+    face([a,b,c,d],shade(rgb,1));
+  }
+  for(const p of players){
+    if(p.dimension!==dimensions[+select.value]?.id)continue;
+    const y=cells.get(Math.floor(p.x)+','+Math.floor(p.z))?.y;if(y===undefined)continue;
+    const [x,z]=project(p.x,p.z,y-base+2);ctx.fillStyle='#fbd387';ctx.font='13px system-ui';ctx.fillText(p.name,x,z);
+  }
+}
+function refresh(){
+  clearTimeout(timer);timer=setTimeout(load,120);
+}
+async function load(){
+  if(!dimensions.length)return;
+  const own=++stamp;request?.abort();request=new AbortController();
+  const opts={signal:request.signal};
+  const cx=Math.floor(centerX/16),cz=Math.floor(centerZ/16), ids=[];
+  const radius=scale<4?3:2;
+  for(let i=-radius;i<=radius;i++)for(let j=-radius;j<=radius;j++)ids.push([cx+i,cz+j]);
+  const next=new Map();let failed=false;
+  for(let i=0;i<ids.length;i+=6){
+    await Promise.all(ids.slice(i,i+6).map(async ([x,z])=>{
+      try {const response=await fetch('tile/'+select.value+'/'+x+'/'+z,opts);
+       if(response.ok)next.set(x+','+z,await response.json());
+       else if(response.status!==404)failed=true;
+      }catch(e){if(e.name!=='AbortError')failed=true}
+    }));
+    if(own!==stamp)return;
+  }
+  try{const response=await fetch('players',opts);players=response.ok?await response.json():[];}catch{players=[]}
+  if(own!==stamp)return;
+  tiles=next;status.value=tiles.size?(failed?'Some chunks could not be read':''):failed?'Map unavailable':'No saved terrain here';draw();
+}
+function move(x,z){centerX=Math.max(-29999984,Math.min(29999984,x));centerZ=Math.max(-29999984,Math.min(29999984,z));xInput.value=Math.round(centerX);zInput.value=Math.round(centerZ);draw();refresh()}
+function zoom(mult){scale=Math.max(2,Math.min(24,scale*mult));draw();refresh()}
+function choose(){const d=dimensions[+select.value];if(!d)return;tiles.clear();move(d.x,d.z)}
+select.onchange=choose;
+document.querySelector('#locate').onsubmit=e=>{e.preventDefault();move(+xInput.value,+zInput.value)};
+document.querySelector('#minus').onclick=()=>zoom(.8);
+document.querySelector('#plus').onclick=()=>zoom(1.25);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.18:.85)},{passive:false});
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,z:e.clientY,cx:centerX,cz:centerZ}};
+canvas.onpointermove=e=>{if(!drag)return;
+  const horiz=(e.clientX-drag.x)/scale,vert=(e.clientY-drag.z)/(.48*scale);
+  move(drag.cx-(horiz+vert)/2,drag.cz+(horiz-vert)/2);
+};
+canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;refresh()};
+window.addEventListener('resize',draw);
+fetch('dimensions').then(r=>r.json()).then(values=>{
+  dimensions=values;
+  values.forEach((d,i)=>select.add(new Option(d.id,i)));
+  choose();setInterval(()=>{if(!document.hidden&&!drag)refresh()},12000);
+}).catch(()=>status.value='Map unavailable');
+</script>
+</html>
