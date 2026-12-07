@@ -99,6 +99,13 @@ loaded a small Kotlin mod and a separate language-adapter fixture. Field
 writes, class/method access changes, and other startup services can still
 require enhanced redefinition or a restart.
 
+MCM8 0.1.4 replays ServerStartingEvent and ServerStartedEvent through
+NeoForge's actual dispatch listeners for newly registered subscribers. It runs
+the replay on the server thread and reports callback failures as failed live
+activation. Veinminer 2.14.1 now initializes its ore groups after live add in an
+open single-player world. Breaking one iron ore block with a diamond pickaxe
+removed all three connected ore blocks in the same world and JVM.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、

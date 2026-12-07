@@ -2736,3 +2736,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 
 - Registered eligible library-only NeoForge language services after loading their bundled modules. Tested KotlinLangForge with a compiled Kotlin fixture and a second adapter with its own language ID.
 - Applied public read-only field access rules at the added mod's call sites on stock Java. Verified the Modrinth download and activation of KotlinLangForge and Veinminer 2.14.1 in the same running single-player world, including execution of the login callback that reads the server field.
+
+## 2026-12-07 — Server lifecycle callbacks after live install
+
+- Reproduced Veinminer reporting loaded while its server reference and ore groups were uninitialized. Only the struck ore block broke.
+- Matched NeoForge's unchecked dispatch delegates for non-cancellable lifecycle events to the newly registered listener wrappers. Replayed both server startup events on the server thread and propagated a callback failure to the install result.
+- Verified that Veinminer 2.14.1 initializes on stock Java and breaks three connected ore blocks from a single break in the existing world. Added regression tests for listener selection, dispatch priority, and callback failure.

@@ -4,6 +4,14 @@
 > 当前状态只写 `status.md`；架构和分层写 `design.md`；术语写 `glossary.md`；决策写 `decisions/`。
 > 不要在各处复制状态——状态源只有一个。
 
+## MCM8 GitHub updates
+
+Publish each completed MCM8 update to the public [MCM8 repository](https://github.com/KoltonGalie/MCM8) as part of the same task. The project owner has authorized this recurring publication.
+
+- Build and verify the changes, commit the relevant source, and push it to `main` on the `mcm8` remote. Leave the upstream `origin` alone.
+- For changes to the shipped mod, use the next appropriate version in `gradle.properties`. Publish a GitHub release with a matching `v<version>` tag, release notes, and the tested JAR. Verify that the release points to the pushed commit and that GitHub serves the matching JAR.
+- Push documentation-only updates without creating a new release. Keep local logs, instance data, and scratch files out of public commits.
+
 ## 1. 项目是什么
 
 - **目标**：让 Minecraft Java 版模组在游戏运行时**安全地增删 / 更新 / 热重载**。

@@ -1122,11 +1122,16 @@ public final class HotAddEngine {
         if (!run.coremodSummary.isEmpty()) {
             message += run.coremodSummary.get(0);
         }
-        // Server-level one-shot events (ServerStarting/ServerStarted) only for
-        // this add's listeners. Runs last: nothing failure-prone follows, and
-        // the mod's registries/data packs are already in place.
-        ServerLifecycleReplay.replay(run.busSnapshot);
-        XaeroLibChannels.close();
+        // Give the added mod its one-shot server startup events after its registries and packs are ready.
+        try {
+            ServerLifecycleReplay.replay(run.busSnapshot);
+        } catch (Throwable failure) {
+            ModReloader.LOGGER.error("[MCM8] Could not initialize {} in the running server", ids, failure);
+            return recordFailure(run, fail(run.rollback, Stage.EVENT, FailureKind.EVENT,
+                    ids + " could not initialize in the running server: " + failure));
+        } finally {
+            XaeroLibChannels.close();
+        }
         ModReloader.LOGGER.info("[ModReloader] {}", message);
         return new Result(true, message);
     }

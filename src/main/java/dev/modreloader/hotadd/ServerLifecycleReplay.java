@@ -1,21 +1,23 @@
 package dev.modreloader.hotadd;
 
 import dev.modreloader.ModReloader;
+import dev.modreloader.reflect.UnsafeAccess;
+import net.neoforged.bus.EventBus;
+import net.neoforged.bus.IWrapperListener;
 import net.neoforged.bus.ListenerList;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.EventListener;
+import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
-import java.util.ArrayList;
+import java.lang.invoke.MethodType;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import dev.modreloader.reflect.UnsafeAccess;
 
 /**
  * Replays the server-level one-shot events a hot-added mod missed <em>only for
@@ -43,7 +45,7 @@ public final class ServerLifecycleReplay {
     }
 
     /** Replays the events for the listeners added since {@code snapshot}. */
-    public static void replay(EventBusSnapshot.Snapshot snapshot) {
+    public static void replay(EventBusSnapshot.Snapshot snapshot) throws Throwable {
         if (snapshot == null) {
             return;
         }
@@ -71,8 +73,15 @@ public final class ServerLifecycleReplay {
                 "[ModReloader] replaying server lifecycle for {} new game-bus listener(s)", added.size());
         Set<EventListener> newListeners = Collections.newSetFromMap(new IdentityHashMap<>());
         newListeners.addAll(added);
-        replayOne(new ServerStartingEvent(server), newListeners);
-        replayOne(new ServerStartedEvent(server), newListeners);
+        var activeServer = server;
+        ServerThreadHop.call("server lifecycle replay", () -> {
+            if (!(NeoForge.EVENT_BUS instanceof EventBus bus)) {
+                throw new IllegalStateException("NeoForge's game bus cannot be used for lifecycle replay");
+            }
+            replayOne(bus, new ServerStartingEvent(activeServer), newListeners);
+            replayOne(bus, new ServerStartedEvent(activeServer), newListeners);
+            return null;
+        });
     }
 
     private static net.minecraft.server.MinecraftServer singleplayerServer() {
@@ -86,85 +95,34 @@ public final class ServerLifecycleReplay {
         }
     }
 
-    private static void replayOne(Event event, Set<EventListener> newListeners) {
-        String name = event.getClass().getSimpleName();
-        List<EventListener> matched = listenersFor(event.getClass());
-        int invoked = 0;
-        for (EventListener listener : matched) {
-            if (!newListeners.contains(listener)) {
-                continue;
+    static int replayOne(EventBus bus, Event event, Set<EventListener> newListeners) throws Throwable {
+        var lookup = UnsafeAccess.trusted();
+        var listForEvent = lookup.findVirtual(EventBus.class, "getListenerList",
+                MethodType.methodType(ListenerList.class, Class.class));
+        ListenerList list = (ListenerList) listForEvent.invoke(bus, event.getClass());
+        Set<EventListener> newDispatchListeners = newListeners;
+        if (!(event instanceof ICancellableEvent)) {
+            // NeoForge caches unchecked delegates for non-cancellable events.
+            newDispatchListeners = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (EventListener listener : newListeners) {
+                newDispatchListeners.add(listener instanceof IWrapperListener wrapper
+                        ? wrapper.getWithoutCheck() : listener);
             }
+        }
+        int invoked = 0;
+        for (EventListener listener : list.getListeners()) {
+            if (!newDispatchListeners.contains(listener)) continue;
             try {
                 listener.invoke(event);
                 invoked++;
-            } catch (Throwable t) {
-                ModReloader.LOGGER.warn("[ModReloader] replayed {} listener threw", name, t);
-            }
-        }
-        if (invoked == 0) {
-            // The ListenerList holds the dispatch-time wrappers, which are not
-            // guaranteed to be identity-equal to the owner-map entries. Fall back
-            // to trying the new listeners directly: a listener subscribed to
-            // another event rejects this one with a type error before running.
-            for (EventListener listener : newListeners) {
-                try {
-                    listener.invoke(event);
-                    invoked++;
-                } catch (ClassCastException | IllegalArgumentException expected) {
-                    // Not subscribed to this event.
-                } catch (Throwable t) {
-                    ModReloader.LOGGER.warn("[ModReloader] replayed {} listener threw", name, t);
-                }
+            } catch (Throwable failure) {
+                throw new IllegalStateException(event.getClass().getSimpleName() + " listener failed", failure);
             }
         }
         if (invoked > 0) {
-            ModReloader.LOGGER.info("[ModReloader] replayed {} for {} new game-bus listener(s)",
-                    name, invoked);
+            ModReloader.LOGGER.info("[MCM8] Replayed {} for {} new game-bus listener(s)",
+                    event.getClass().getSimpleName(), invoked);
         }
-    }
-
-    /**
-     * Listeners the bus would dispatch this event to: the class's own list plus
-     * the lists of its supertypes (the bus registers a listener under the class it
-     * subscribed to, and dispatch walks upwards).
-     */
-    private static List<EventListener> listenersFor(Class<?> eventType) {
-        Map<Object, Object> lists = listenerLists();
-        List<EventListener> out = new ArrayList<>();
-        Set<EventListener> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Class<?> type = eventType; type != null && Event.class.isAssignableFrom(type);
-                type = type.getSuperclass()) {
-            Object value = lists.get(type);
-            if (!(value instanceof ListenerList list)) {
-                continue;
-            }
-            try {
-                for (EventListener listener : list.getListeners()) {
-                    if (seen.add(listener)) {
-                        out.add(listener);
-                    }
-                }
-            } catch (Throwable t) {
-                ModReloader.LOGGER.warn(
-                        "[ModReloader] cannot read listeners of {}", type.getName(), t);
-            }
-        }
-        return out;
-    }
-
-    private static Map<Object, Object> listenerLists() {
-        try {
-            Object bus = NeoForge.EVENT_BUS;
-            Object helper = UnsafeAccess.get(bus, net.neoforged.bus.EventBus.class, "listenerLists");
-            Object backing = UnsafeAccess.get(helper, helper.getClass(), "backingMap");
-            if (backing instanceof Map<?, ?> map) {
-                @SuppressWarnings("unchecked")
-                Map<Object, Object> typed = (Map<Object, Object>) map;
-                return typed;
-            }
-        } catch (Throwable t) {
-            ModReloader.LOGGER.warn("[ModReloader] cannot read the game bus listener lists", t);
-        }
-        return Map.of();
+        return invoked;
     }
 }
