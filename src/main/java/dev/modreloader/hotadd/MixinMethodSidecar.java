@@ -23,6 +23,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.HashMap;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,13 +67,12 @@ public final class MixinMethodSidecar {
         return !methods(before).equals(methods(after));
     }
 
-    static byte[] fit(Class<?> host, byte[] original, byte[] mixed, Instrumentation instrumentation)
+    static byte[] fit(Class<?> host, byte[] original, byte[] mixed, Instrumentation instrumentation, Rollback rollback)
             throws ReflectiveOperationException {
         ClassNode before = read(original, 0);
         ClassNode after = read(mixed, 0);
-        if (host.isInterface() || before.access != after.access || !before.fields.stream()
-                .map(field -> field.name + field.desc + field.access).toList().equals(after.fields.stream()
-                        .map(field -> field.name + field.desc + field.access).toList())) {
+        if (host.isInterface() || before.access != after.access || !Objects.equals(before.superName, after.superName)
+                || !before.interfaces.equals(after.interfaces)) {
             return null;
         }
 
@@ -102,11 +102,12 @@ public final class MixinMethodSidecar {
             moved.put(signature, new Moved("body" + id, descriptor, id, receiver));
             sidecar.methods.add(method);
         }
-        if (moved.isEmpty()) return null;
         for (MethodNode method : after.methods) {
             boolean movedBody = moved.containsKey(new Signature(method));
             if (!rewrite(method, after.name, sidecar.name, moved, movedBody)) return null;
         }
+        Map<String, MethodHandle> fieldLinks = MixinFieldSidecar.fit(host, before, after, BOOTSTRAP, rollback);
+        if (fieldLinks == null || (moved.isEmpty() && fieldLinks.isEmpty())) return null;
         after.methods.removeIf(method -> moved.containsKey(new Signature(method)));
         for (MethodNode method : sidecar.methods) {
             Moved entry = moved.get(new Signature(method));
@@ -131,12 +132,15 @@ public final class MixinMethodSidecar {
             method.invisibleAnnotableParameterCount = 0;
         }
 
-        MethodHandles.Lookup lookup = UnsafeAccess.trusted().in(host)
-                .defineHiddenClass(write(sidecar), false, MethodHandles.Lookup.ClassOption.NESTMATE);
-        Map<String, MethodHandle> links = new HashMap<>();
-        for (Moved entry : moved.values()) {
-            MethodType type = MethodType.fromMethodDescriptorString(entry.descriptor(), host.getClassLoader());
-            links.put(entry.id(), lookup.findStatic(lookup.lookupClass(), entry.name(), type));
+        Map<String, MethodHandle> links = new HashMap<>(fieldLinks);
+        if (!moved.isEmpty()) {
+            MethodHandles.Lookup lookup = UnsafeAccess.trusted().in(host)
+                    .defineHiddenClass(write(sidecar), false, MethodHandles.Lookup.ClassOption.NESTMATE);
+            for (Moved entry : moved.values()) {
+                MethodType type = MethodType.fromMethodDescriptorString(entry.descriptor(), host.getClassLoader());
+                links.put(entry.id(), lookup.findStatic(lookup.lookupClass(), entry.name(), type));
+            }
+            TARGETS.get(lookup.lookupClass()).putAll(fieldLinks);
         }
         exposeTo(host.getModule(), instrumentation);
         byte[] fitted = write(after);

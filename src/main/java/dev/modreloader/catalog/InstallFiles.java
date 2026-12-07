@@ -20,8 +20,9 @@ public final class InstallFiles {
     private InstallFiles() {}
 
     private static final String LANGUAGE_SERVICE = "net.neoforged.neoforgespi.language.IModLanguageLoader";
+    private static final String TRANSFORMATION_SERVICE = "cpw.mods.modlauncher.api.ITransformationService";
     private static final List<String> LOADER_SERVICES = List.of(
-            "cpw.mods.modlauncher.api.ITransformationService",
+            TRANSFORMATION_SERVICE,
             "net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
             "net.neoforged.neoforgespi.locating.IDependencyLocator",
             "net.neoforged.neoforgespi.locating.IModFileReader",
@@ -49,6 +50,14 @@ public final class InstallFiles {
             }
             return Map.copyOf(entries);
         }
+    }
+
+    public static String startupReason(Map<String, String> services) {
+        if (services.keySet().stream().anyMatch(key -> key.startsWith(TRANSFORMATION_SERVICE + "/"))) {
+            return "registers a ModLauncher transformation service before Minecraft starts.";
+        }
+        return services.isEmpty() ? "supplies a NeoForge launch library."
+                : "registers a NeoForge discovery service before mods are loaded.";
     }
 
     /** Language adapters in library archives can be registered independently of mod discovery. */

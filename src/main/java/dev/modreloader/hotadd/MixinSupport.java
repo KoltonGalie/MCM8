@@ -589,18 +589,18 @@ public final class MixinSupport {
             }
             String layout = layoutChange(original, mixed);
             boolean changesMethods = MixinMethodSidecar.changesMethods(original, mixed);
-            if (layout == null && changesMethods && !dev.modreloader.inspect.JbrSupport.available()) {
+            if ((layout != null || changesMethods) && !dev.modreloader.inspect.JbrSupport.available()) {
                 try {
-                    byte[] fitted = MixinMethodSidecar.fit(type, original, mixed, instrumentation);
+                    byte[] fitted = MixinMethodSidecar.fit(type, original, mixed, instrumentation, rollback);
                     if (fitted != null) {
                         mixedBytes.put(dotted, fitted);
-                        ModReloader.LOGGER.info("[ModReloader] moved private mixin methods for {} into a sidecar", dotted);
+                        ModReloader.LOGGER.info("[MCM8] adapted private mixin members for {} on stock Java", dotted);
                         continue;
                     }
                 } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
-                    ModReloader.LOGGER.debug("[ModReloader] could not link mixin method sidecar for {}", dotted, failure);
+                    ModReloader.LOGGER.debug("[MCM8] could not adapt private mixin members for {}", dotted, failure);
                 }
-                layout = "changes methods that cannot be moved into a sidecar";
+                if (layout == null) layout = "changes methods that cannot be moved into a sidecar";
             }
             if (layout != null) {
                 if (!dev.modreloader.inspect.JbrSupport.available()) {
@@ -980,7 +980,7 @@ public final class MixinSupport {
         }
     }
 
-    /** Non-synthetic fields as {@code name:descriptor}, ignoring method bodies. */
+    /** Declared fields as {@code name:descriptor}, ignoring method bodies. */
     private static java.util.Set<String> declaredFields(byte[] classBytes) {
         java.util.Set<String> fields = new java.util.HashSet<>();
         new org.objectweb.asm.ClassReader(classBytes).accept(
@@ -989,9 +989,7 @@ public final class MixinSupport {
                     public org.objectweb.asm.FieldVisitor visitField(
                             int access, String name, String descriptor, String signature,
                             Object value) {
-                        if ((access & org.objectweb.asm.Opcodes.ACC_SYNTHETIC) == 0) {
-                            fields.add(name + ":" + descriptor);
-                        }
+                        fields.add(name + ":" + descriptor);
                         return null;
                     }
                 },
@@ -1181,10 +1179,19 @@ public final class MixinSupport {
     private static Map<String, Class<?>> loadedClasses() {
         Map<String, Class<?>> loaded = new HashMap<>();
         try {
+            var gameLayer = net.neoforged.fml.loading.FMLLoader.getGameLayer();
+            ClassLoader gameLoader = gameLayer.findLoader("neoforge");
+            Map<Module, Boolean> visible = new HashMap<>();
             for (Class<?> type : JvmAccess.get().getAllLoadedClasses()) {
-                if (!type.isArray()) {
-                    loaded.put(type.getName(), type);
-                }
+                if (type.isArray() || type.isPrimitive()) continue;
+                boolean gameClass = visible.computeIfAbsent(type.getModule(), module -> module.isNamed()
+                        ? gameLayer.findModule(module.getName()).orElse(null) == module
+                        : module.getClassLoader() == gameLoader);
+                if (!gameClass) continue;
+                // Dev tooling and library scopes can define another copy with
+                // the same binary name. Redefine the class the game actually uses.
+                loaded.merge(type.getName(), type, (earlier, candidate) ->
+                        candidate.getClassLoader() == gameLoader ? candidate : earlier);
             }
         } catch (Throwable t) {
             ModReloader.LOGGER.warn("[ModReloader] cannot list loaded classes", t);

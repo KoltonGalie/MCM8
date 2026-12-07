@@ -7,6 +7,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -27,6 +28,16 @@ class MixinMethodSidecarTest {
     static final class Host {
         private int number = 17;
 
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Host;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+
         int read() {
             return 0;
         }
@@ -36,7 +47,7 @@ class MixinMethodSidecarTest {
     void movesPrivateInstanceHandlerAndKeepsNestAccess() throws Throwable {
         byte[] original = hostBytes();
         byte[] mixed = mixedBytes(original, Opcodes.ACC_PRIVATE);
-        byte[] fitted = MixinMethodSidecar.fit(Host.class, original, mixed, null);
+        byte[] fitted = MixinMethodSidecar.fit(Host.class, original, mixed, null, new Rollback());
 
         assertNotNull(fitted);
         assertFalse(MixinMethodSidecar.changesMethods(original, fitted));
@@ -56,7 +67,89 @@ class MixinMethodSidecarTest {
     @Test
     void refusesExternallyCallableNewMethod() throws Exception {
         byte[] original = hostBytes();
-        assertNull(MixinMethodSidecar.fit(Host.class, original, mixedBytes(original, Opcodes.ACC_PUBLIC), null));
+        assertNull(MixinMethodSidecar.fit(Host.class, original, mixedBytes(original, Opcodes.ACC_PUBLIC),
+                null, new Rollback()));
+    }
+
+    @Test
+    void storesPrivatePrimitiveStateByIdentityAndPreservesItWhenRefitting() throws Throwable {
+        byte[] original = hostBytes();
+        byte[] mixed = withCounter(original, "counter", false);
+        byte[] fitted = MixinMethodSidecar.fit(Host.class, original, mixed, null, new Rollback());
+        assertNotNull(fitted);
+        assertEquals(parse(original).fields.size(), parse(fitted).fields.size());
+
+        var first = new Host();
+        var equal = new Host();
+        assertEquals(first, equal);
+        MethodHandles.Lookup caller = MethodHandles.privateLookupIn(Host.class, MethodHandles.lookup());
+        var links = fieldCalls(fitted);
+        var get = MixinMethodSidecar.link(caller, links[0].name, MethodType.methodType(int.class, Host.class),
+                (String) links[0].bsmArgs[0]).getTarget();
+        var put = MixinMethodSidecar.link(caller, links[1].name, MethodType.methodType(void.class, Host.class, int.class),
+                (String) links[1].bsmArgs[0]).getTarget();
+        assertEquals(0, (int) get.invokeExact(first));
+        put.invokeExact(first, 23);
+        assertEquals(23, (int) get.invokeExact(first));
+        assertEquals(0, (int) get.invokeExact(equal));
+
+        var rebuilt = fieldCalls(MixinMethodSidecar.fit(Host.class, original, mixed, null, new Rollback()))[0];
+        var refit = MixinMethodSidecar.link(caller, rebuilt.name, MethodType.methodType(int.class, Host.class),
+                (String) rebuilt.bsmArgs[0]).getTarget();
+        assertEquals(23, (int) refit.invokeExact(first));
+        assertThrows(NullPointerException.class, () -> {
+            put.invokeExact((Host) null, 1);
+        });
+    }
+
+    @Test
+    void defersFieldsWithConstructorInitialization() throws Exception {
+        byte[] original = hostBytes();
+        assertNull(MixinMethodSidecar.fit(Host.class, original, withCounter(original, "initialCounter", true),
+                null, new Rollback()));
+    }
+
+    @Test
+    void clearsNewFieldStateAfterRollback() throws Throwable {
+        byte[] original = hostBytes();
+        byte[] mixed = withCounter(original, "attemptCounter", false);
+        var rollback = new Rollback();
+        var receiver = new Host();
+        var caller = MethodHandles.privateLookupIn(Host.class, MethodHandles.lookup());
+        var links = fieldCalls(MixinMethodSidecar.fit(Host.class, original, mixed, null, rollback));
+        var put = MixinMethodSidecar.link(caller, links[1].name, MethodType.methodType(void.class, Host.class, int.class),
+                (String) links[1].bsmArgs[0]).getTarget();
+        put.invokeExact(receiver, 23);
+        assertEquals(java.util.List.of(), rollback.run());
+        var retry = fieldCalls(MixinMethodSidecar.fit(Host.class, original, mixed, null, new Rollback()))[0];
+        var read = MixinMethodSidecar.link(caller, retry.name, MethodType.methodType(int.class, Host.class),
+                (String) retry.bsmArgs[0]).getTarget();
+        assertEquals(0, (int) read.invokeExact(receiver));
+    }
+
+    private static byte[] withCounter(byte[] original, String name, boolean initialize) {
+        var target = parse(original);
+        target.fields.add(new FieldNode(Opcodes.ACC_PRIVATE, name, "I", null, null));
+        MethodNode method = target.methods.stream().filter(node -> node.name.equals(initialize ? "<init>" : "read"))
+                .findFirst().orElseThrow();
+        var access = new org.objectweb.asm.tree.InsnList();
+        access.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        access.add(new FieldInsnNode(Opcodes.GETFIELD, target.name, name, "I"));
+        access.add(new InsnNode(Opcodes.POP));
+        access.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        access.add(new InsnNode(Opcodes.ICONST_1));
+        access.add(new FieldInsnNode(Opcodes.PUTFIELD, target.name, name, "I"));
+        method.instructions.insertBefore(method.instructions.getLast(), access);
+        var output = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        target.accept(output);
+        return output.toByteArray();
+    }
+
+    private static InvokeDynamicInsnNode[] fieldCalls(byte[] fitted) {
+        return parse(fitted).methods.stream().filter(method -> method.name.equals("read"))
+                .flatMap(method -> Arrays.stream(method.instructions.toArray()))
+                .filter(InvokeDynamicInsnNode.class::isInstance).map(InvokeDynamicInsnNode.class::cast)
+                .toArray(InvokeDynamicInsnNode[]::new);
     }
 
     private static byte[] hostBytes() throws Exception {

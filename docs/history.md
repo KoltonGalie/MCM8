@@ -2768,3 +2768,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Applied access rules at first definition when all targets were still unloaded. A test mod verified that a final class became public and non-final and that a script changed a method result from 1 to 37 before construction.
 - Installed Cloth Config, AppleSkin, and Veinminer in one uninterrupted stock Java 21 session and reopened the saved world with all three mods. Reproduced the class layout blocker for Xaero's World Map and the loaded access targets for Create and Serene Seasons.
 - Verified that deferring Xaero's client restart reopened the same save after the catalog's registry preflight temporarily closed it.
+
+## 2026-12-07 — Private mixin fields
+
+- Moved eligible private primitive instance fields into weak identity storage. Rewrote their direct field instructions in the target and its moved methods. Preserved values across recomposition and discarded new state on rollback.
+- Verified independent counters on two existing key mappings after a live mixin install on stock Java 21. Installed AppleSkin in the same world.
+- Resolved already-loaded Mixin targets from modules visible to the game. The test client had two classes named Minecraft in separate classloaders. After reopening the AppleSkin save, the field probe changed the instance in the game's loader.
+- Identified the official Essential archive's ModLauncher transformation service in its descriptor and reported that phase in the catalog. The embedded-payload probe prepared multiple targets and still encountered unsupported interface and schema changes.

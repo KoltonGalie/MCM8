@@ -57,9 +57,13 @@ final class CatalogInstall {
             HotAddEngine.FailureKind.CLIENT_REGISTRATION, HotAddEngine.FailureKind.NETWORK_PAYLOAD,
             HotAddEngine.FailureKind.RUNTIME_DIRTY);
 
-    private record Candidate(InstallFiles.Download download, ModInspection inspection, boolean startupOnly,
+    private record Candidate(InstallFiles.Download download, ModInspection inspection, String startupReason,
                              boolean worldReload, boolean languageProvider, boolean stockAccess,
-                             String loadedAccessTarget) {}
+                             String loadedAccessTarget) {
+        boolean startupOnly() {
+            return startupReason != null;
+        }
+    }
     private record Prepared(List<Candidate> candidates, List<Path> paths) {}
     private record LiveBatch(Session session, List<Path> paths, int applied, String reopenWorld,
                              Consumer<Component> success, Consumer<Component> failure) {}
@@ -203,7 +207,9 @@ final class CatalogInstall {
                 }
             }
             boolean stockAccess = StockAccess.canAdapt(download.staged(), inspection);
-            candidates.add(new Candidate(download, inspection, bootstrap || (!hasMods && !languageProvider),
+            String startupReason = bootstrap || (!hasMods && !languageProvider)
+                    ? InstallFiles.startupReason(services) : null;
+            candidates.add(new Candidate(download, inspection, startupReason,
                     !languageProvider && hasMods && (inspection.registry()
                             || InstallFiles.needsWorldReload(download.staged())), languageProvider,
                     stockAccess, inspection.accessTransformers() && !stockAccess
@@ -285,7 +291,7 @@ final class CatalogInstall {
         boolean lateAccess = LateAccessTransformers.enabled();
         for (Candidate candidate : candidates) {
             String file = candidate.download().filename();
-            if (candidate.startupOnly()) return file + " runs a startup service or supplies a launch library.";
+            if (candidate.startupOnly()) return file + " " + candidate.startupReason();
             if (candidate.languageProvider()) continue;
             if (connected && candidate.worldReload()) return file + " needs the shared world reloaded.";
             boolean eligibleAccess = lateAccess || candidate.stockAccess();

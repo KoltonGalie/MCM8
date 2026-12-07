@@ -141,6 +141,15 @@ Xaero's World Map 1.47.0 now reaches the Mixin check. Its mixins add
 interfaces and fields to already-loaded game classes. Create 6.0.10 still
 needs access changes to loaded classes in the tested stock Java session.
 
+MCM8 0.1.9 can adapt new private primitive instance fields that use Java's
+default value. Calls use weak identity storage while the loaded class keeps
+its original schema. The installed mixin test updated separate counters on
+existing key mappings on stock Java 21 and installed AppleSkin in the same
+world. The official Essential 1.5.2.1 archive still stages because
+it registers a ModLauncher transformation service. The separate embedded
+payload probe still needs live interface changes and other class changes,
+including accessors on Connection and PlayerList.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、

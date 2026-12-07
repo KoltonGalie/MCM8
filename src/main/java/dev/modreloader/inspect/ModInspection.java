@@ -127,7 +127,7 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
             }
         }
         if ((tier == Tier.FEI || (tier == Tier.GUIFEI && mixins)) && !JbrSupport.available()) {
-            return "the running JVM supports method body changes and eligible private method additions; "
+            return "the running JVM supports method body changes and eligible private members; "
                     + "other class changes may need enhanced redefinition" + JbrSupport.hint();
         }
         if (mixinRuntimeMissing()) {
