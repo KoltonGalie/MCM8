@@ -114,12 +114,21 @@ Kotlin runtime. Starting a test client with all three installed allowed normal
 vein mining. Without the conflicting runtime, the catalog still activated
 Veinminer and mined the connected ore blocks in the original process.
 
+MCM8 0.1.6 adapts supported direct field reads, field writes, and method calls
+for access-transformer rules on stock Java 21. This includes eligible writes
+to ordinary final instance fields. The loader verifies the call sites before
+constructing the mod. Cloth Config 15.0.140 installed from the catalog and
+rendered its configuration screen in the open world. Veinminer still broke
+three connected ore blocks after a live catalog install and after reopening
+the saved world. Structural class changes and incompatible startup libraries
+can still require a restart.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、
 **妃级**（mixin + 布局变更；JBR 只在「改已加载类的布局」时需要）、**贵妃级 add-only**（方块/物品 + 资源包/创造栏 + datapack + capability），
 含真实 dogfood 众星捧月 1.5.0；皇后级只提示重启。热加 jar 的 **coremod（`ICoreMod`）会晚注入**（jecharacters 拼音搜索已功能验证）。
-**AT**：stock 是硬边界；JBR late AT **只覆盖成员级 access/final**（Jade 57/57、JEI 34/34、Controlling 1/1 L1 PASS）；
+**AT**：stock 可改写部分成员访问调用点；JBR late AT **只覆盖成员级 access/final**（Jade 57/57、JEI 34/34、Controlling 1/1 L1 PASS）；
 **类级 `public-f`（去类的 final）不可用**——JBR redefine 后该类的构造返回 null，再来一次 redefine SIGSEGV，runtime 改字节前就拒绝
 （JourneyMap 因 `ComparableNativeImage extends NativeImage` 只能重启，见已知问题 43/44）。
 其余硬边界：一次性启动事件、删除/更新（datapack 删除实测不可能）、软重启未开始；世界生成注册表只在「标题屏热加 + 新建世界」可用。
@@ -423,7 +432,7 @@ Veinminer and mined the connected ore blocks in the original process.
 
 21. **客户端启动期注册仍是手写清单**：已重放 FMLClientSetup/key/menu/renderers/颜色/扩展/reload listener/tooltip/配方书/**shader**/HUD/物品装饰/粒子+item→model；未做 `ColorResolvers`；`RegisterLayerDefinitions` 2026-11-18 起重放（含 `EntityModelSet` roots 重建与 staged 顺序）。漏一个就是一类 bug，所以有注册审计。
 
-23. **AT：stock 硬边界；JBR late AT 实验性可行**：成员级 access/final 可改；**类级 `-f` 见 44**。stock 默认拒绝（`ACCESS_TRANSFORMER`）；增强 JBR 会话下自动走 late AT（`-Dmodreloader.lateAt=false` 可关）；托管重启自动准备环境。ADR-0014 否决“改写调用方”。
+23. **AT：stock 支持部分直接成员访问；JBR late AT 实验性可行**：MCM8 0.1.6 改写支持的字段读写和方法调用；不支持的规则可回退到重启。增强 JBR 会话下自动走 late AT（`-Dmodreloader.lateAt=false` 可关）；**类级 `-f` 见 44**。
 
 24. **JiJ/coremod 剩余边界**：嵌套 GAMELIBRARY 无 container（独立分发的 MezzConfig 类）；**嵌套 mod 的 AT 自 2026-11-19 起在 lateAt 下走 late AT**（增强 JBR 默认开；stock 仍拒绝），嵌套 **GAMELIBRARY** 的 AT 与 `data/` 仍不单独注入；审计只扫外层；coremod 只覆盖 class 级 `ITransformer`，redefine 路径未实测。Sodium 式「外壳 jar 与内嵌实现同 modId」已适配（2026-11-19：内嵌实现作主文件，外壳降级为库模块）。
 

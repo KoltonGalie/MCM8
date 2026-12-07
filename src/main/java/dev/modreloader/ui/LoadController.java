@@ -4,6 +4,7 @@ import dev.modreloader.ModReloader;
 import dev.modreloader.capability.Capabilities;
 import dev.modreloader.diagnose.FailureAnalyzer;
 import dev.modreloader.hotadd.HotAddEngine;
+import dev.modreloader.hotadd.StockAccess;
 import dev.modreloader.watch.ModsFolderWatcher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -28,7 +29,8 @@ public final class LoadController {
         }
         var inspection = candidate.inspection();
         if (!inspection.canHotLoad(Capabilities.available(Capabilities.Capability.REGISTRY_ADAPTATION),
-                dev.modreloader.hotadd.LateAccessTransformers.enabled())) {
+                dev.modreloader.hotadd.LateAccessTransformers.enabled()
+                        || StockAccess.canAdapt(candidate.path(), inspection))) {
             minecraft.setScreen(new LoadFailureScreen(null, candidate,
                     FailureAnalyzer.preflight(inspection)));
             return;

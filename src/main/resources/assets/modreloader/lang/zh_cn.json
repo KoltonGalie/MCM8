@@ -118,7 +118,7 @@
   "modreloader.failure.coremod.suggestion": "重启游戏（把 jar 放进 mods/）让 coremod 在类加载前运行；若仍失败，说明它改写了已加载类的布局。",
   "modreloader.preflight.access_transformer": "该模组带 access transformer（只在启动时生效）：热加载无法应用。点「用 JBR 重启」一次即可（运行时会自动启用所需能力），或把 jar 放进 mods/ 后重启。",
   "modreloader.preflight.access_transformer_late_off": "该模组带 access transformer：本会话是 JBR，但所需能力还没启用。点「用 JBR 重启」一次即可，或把 jar 放进 mods/ 后重启。",
-  "modreloader.preflight.access_transformer_late": "所需能力已启用：会改写已加载类的访问标志（进程级、全局、仅 L1 验证过）",
+  "modreloader.preflight.access_transformer_late": "MCM8 可以尝试在热加载时应用此模组的访问变更。",
   "modreloader.notice.toast.title": "服务端模组列表已变化",
   "modreloader.notice.present": "服务端新增了 %s %s；本客户端已有。",
   "modreloader.notice.missing": "服务端正在热加 %s %s（jar %s，sha256 %s…）。你没有这个模组：你很快会被断开，并且在把同一个 jar 放进 mods/ 并重启之前无法重新进入。在你自己的客户端热加它也可以。",

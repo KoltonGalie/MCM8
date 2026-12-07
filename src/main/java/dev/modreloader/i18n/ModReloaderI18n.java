@@ -94,9 +94,6 @@ public final class ModReloaderI18n {
                     : "modreloader.preflight.mixin_no_jbr");
         }
         if (inspection.accessTransformers()) {
-            // Reachable only when the add is otherwise allowed: the Load button is
-            // usable because the experimental late-AT path is on. Saying so here is
-            // the warning; anything earlier would hide the gate that really blocked.
             return Component.translatable("modreloader.preflight.access_transformer_late");
         }
         if (inspection.tier() == ModInspection.Tier.GUIFEI) {

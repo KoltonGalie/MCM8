@@ -2748,3 +2748,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Traced a Veinminer crash in an Essential instance to incompatible Kotlin libraries loaded in separate ModLauncher layers. Reproduced a loader constraint violation with Essential installed at launch and KotlinLangForge added during play.
 - Checked visible module names and parent classloader package ownership before defining injected modules. Kept conflicting downloads staged for startup and allowed reuse of an identical installed library.
 - Verified restart deferral with the Essential world still running. Also verified successful mining after launching with Essential, KotlinLangForge, and Veinminer together and after a clean live catalog install without the conflict.
+
+## 2026-12-07 — Direct member access on stock Java
+
+- Expanded runtime access-transformer support to eligible field writes and calls to named methods. Verified the member descriptors before mod construction and limited transformed calls to the candidate module. Rules solely targeting data generation can be skipped during play.
+- Installed Cloth Config 15.0.140 through the Modrinth catalog on stock Java 21 and rendered its configuration screen in the same world. Repeated the live Veinminer 2.14.1 mining test and broke all three connected ores in the original process and after reopening a copy of the saved world.
+- Added regression tests for private virtual calls, final instance field access, and rejection of static final writes.

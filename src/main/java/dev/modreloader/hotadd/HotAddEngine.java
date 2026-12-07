@@ -93,7 +93,7 @@ public final class HotAddEngine {
         List<ModInfo> primaryInfos;
         List<ModFileParser.MixinConfig> mixinConfigs;
         boolean registryContent;
-        boolean stockFieldAccess;
+        boolean stockAccess;
         ModInspection inspectionForNotice;
         List<Path> coremodJars;
         Set<String> moduleNames;
@@ -474,7 +474,9 @@ public final class HotAddEngine {
                 // already-loaded class, so apply the ATs to the captured current
                 // bytes and redefine the targets BEFORE this mod's classes load.
                 // Stock JVMs reject the modifier change; this is JBR-only.
-                if (LateAccessTransformers.enabled()) {
+                if (StockAccess.onlyDatagen(jar)) {
+                    ModReloader.LOGGER.info("[MCM8] {} only has access rules for data generation", ids);
+                } else if (LateAccessTransformers.enabled()) {
                     LateAccessTransformers.Result late = LateAccessTransformers.apply(jar, rollback);
                     if (!late.ok()) {
                         return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
@@ -486,8 +488,8 @@ public final class HotAddEngine {
                             ids, late.summary());
                     late.messages().forEach(message ->
                             ModReloader.LOGGER.info("[ModReloader] late AT {}", message));
-                } else if (!inspection.mixins() && run.nested.nested().isEmpty() && StockFieldAccess.supports(jar)) {
-                    run.stockFieldAccess = true;
+                } else if (!inspection.mixins() && run.nested.nested().isEmpty() && StockAccess.supports(jar)) {
+                    run.stockAccess = true;
                 } else {
                     return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
                             ids + " ships " + dev.modreloader.inspect.AccessTransformerRules.ENTRY
@@ -603,12 +605,12 @@ public final class HotAddEngine {
         } catch (ModuleInjector.ModuleConflict conflict) {
             return fail(rollback, Stage.MODULE, FailureKind.CAPABILITY, conflict.getMessage());
         }
-        if (run.stockFieldAccess) {
+        if (run.stockAccess) {
             try {
                 String moduleName = run.modFile.getSecureJar().name();
                 Module module = net.neoforged.fml.loading.FMLLoader.getGameLayer().findModule(moduleName)
                         .orElseThrow();
-                StockFieldAccess.install(jar, module, rollback);
+                StockAccess.install(jar, module, rollback);
             } catch (Exception failure) {
                 return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
                         ids + " needs enhanced access transformation: " + failure.getMessage());

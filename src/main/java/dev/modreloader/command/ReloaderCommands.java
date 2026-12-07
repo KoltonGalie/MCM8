@@ -113,7 +113,9 @@ public final class ReloaderCommands {
                                         .append(ModReloaderI18n.blockReason(candidate.inspection(),
                                                 dev.modreloader.capability.Capabilities.available(
                                                         dev.modreloader.capability.Capabilities.Capability.REGISTRY_ADAPTATION),
-                                                dev.modreloader.hotadd.LateAccessTransformers.enabled()))
+                                                dev.modreloader.hotadd.LateAccessTransformers.enabled()
+                                                        || dev.modreloader.hotadd.StockAccess.canAdapt(
+                                                                candidate.path(), candidate.inspection())))
                                         .append(Component.literal(" "))
                                         .append(Component.translatable("modreloader.command.scan.hint",
                                                 candidate.path().getFileName().toString()));

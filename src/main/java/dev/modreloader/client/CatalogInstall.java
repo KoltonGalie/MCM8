@@ -8,7 +8,7 @@ import dev.modreloader.hotadd.HotAddEngine;
 import dev.modreloader.hotadd.LateAccessTransformers;
 import dev.modreloader.hotadd.RunState;
 import dev.modreloader.hotadd.RuntimeLanguageProviders;
-import dev.modreloader.hotadd.StockFieldAccess;
+import dev.modreloader.hotadd.StockAccess;
 import dev.modreloader.inspect.ModInspection;
 import dev.modreloader.inspect.ModInspector;
 import dev.modreloader.launch.Relauncher;
@@ -57,7 +57,7 @@ final class CatalogInstall {
             HotAddEngine.FailureKind.RUNTIME_DIRTY);
 
     private record Candidate(InstallFiles.Download download, ModInspection inspection, boolean startupOnly,
-                             boolean worldReload, boolean languageProvider, boolean stockFieldAccess) {}
+                             boolean worldReload, boolean languageProvider, boolean stockAccess) {}
     private record Prepared(List<Candidate> candidates, List<Path> paths) {}
     private record LiveBatch(Session session, List<Path> paths, int applied, String reopenWorld,
                              Consumer<Component> success, Consumer<Component> failure) {}
@@ -203,7 +203,7 @@ final class CatalogInstall {
             candidates.add(new Candidate(download, inspection, bootstrap || (!hasMods && !languageProvider),
                     !languageProvider && hasMods && (inspection.registry()
                             || InstallFiles.needsWorldReload(download.staged())), languageProvider,
-                    inspection.accessTransformers() && !inspection.mixins() && StockFieldAccess.supports(download.staged())));
+                    StockAccess.canAdapt(download.staged(), inspection)));
         }
         for (Candidate candidate : candidates) {
             for (ModInspection.Dependency dependency : candidate.inspection().dependencies()) {
@@ -284,7 +284,7 @@ final class CatalogInstall {
             if (candidate.startupOnly()) return file + " runs a startup service or supplies a launch library.";
             if (candidate.languageProvider()) continue;
             if (connected && candidate.worldReload()) return file + " needs the shared world reloaded.";
-            boolean eligibleAccess = lateAccess || candidate.stockFieldAccess();
+            boolean eligibleAccess = lateAccess || candidate.stockAccess();
             if (candidate.inspection().accessTransformers() && !eligibleAccess) {
                 return file + " needs access transformers applied at startup.";
             }
