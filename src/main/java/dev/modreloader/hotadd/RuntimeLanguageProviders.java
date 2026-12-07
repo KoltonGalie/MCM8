@@ -11,7 +11,6 @@ import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
 import java.lang.invoke.MethodType;
-import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -104,29 +103,23 @@ public final class RuntimeLanguageProviders {
             ModReloader.LOGGER.info("[MCM8] {}", message);
             return new HotAddEngine.Result(true, message);
         } catch (Throwable failure) {
-            ModReloader.LOGGER.warn("[MCM8] Live language provider failed for {}", archive.getFileName(), failure);
+            String reason = failure.getMessage();
+            if (!(failure instanceof ModuleInjector.ModuleConflict)) {
+                ModReloader.LOGGER.warn("[MCM8] Live language provider failed for {}", archive.getFileName(), failure);
+                reason = "Could not activate " + archive.getFileName() + ": " + failure;
+            }
             var errors = rollback.run();
             if (!errors.isEmpty()) RunState.markDirty(RunState.Reason.ROLLBACK_PARTIAL);
-            return new HotAddEngine.Result(false, "Could not activate " + archive.getFileName() + ": " + failure,
+            return new HotAddEngine.Result(false, reason,
                     HotAddEngine.Stage.MODULE, HotAddEngine.FailureKind.CAPABILITY, errors);
         }
     }
 
     private static Path archiveOf(Class<?> implementation) {
         try {
-            var source = implementation.getProtectionDomain().getCodeSource().getLocation().toURI();
-            if (source.getScheme().equals("file")) return Path.of(source).toAbsolutePath().normalize();
-            if (source.getScheme().equals("union")) {
-                String raw = source.getPath();
-                int delimiter = raw.lastIndexOf('#');
-                if (delimiter > 0) {
-                    return Path.of(new URI("file", null, raw.substring(0, delimiter), null))
-                            .toAbsolutePath().normalize();
-                }
-            }
+            return ModuleInjector.archivePath(implementation.getProtectionDomain().getCodeSource().getLocation().toURI());
         } catch (Exception ignored) {
-            // An unrecognized module location cannot prove that the installed JAR matches.
+            return null;
         }
-        return null;
     }
 }

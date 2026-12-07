@@ -2742,3 +2742,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Reproduced Veinminer reporting loaded while its server reference and ore groups were uninitialized. Only the struck ore block broke.
 - Matched NeoForge's unchecked dispatch delegates for non-cancellable lifecycle events to the newly registered listener wrappers. Replayed both server startup events on the server thread and propagated a callback failure to the install result.
 - Verified that Veinminer 2.14.1 initializes on stock Java and breaks three connected ore blocks from a single break in the existing world. Added regression tests for listener selection, dispatch priority, and callback failure.
+
+## 2026-12-07 — Live library collisions
+
+- Traced a Veinminer crash in an Essential instance to incompatible Kotlin libraries loaded in separate ModLauncher layers. Reproduced a loader constraint violation with Essential installed at launch and KotlinLangForge added during play.
+- Checked visible module names and parent classloader package ownership before defining injected modules. Kept conflicting downloads staged for startup and allowed reuse of an identical installed library.
+- Verified restart deferral with the Essential world still running. Also verified successful mining after launching with Essential, KotlinLangForge, and Veinminer together and after a clean live catalog install without the conflict.

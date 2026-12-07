@@ -106,6 +106,14 @@ activation. Veinminer 2.14.1 now initializes its ore groups after live add in an
 open single-player world. Breaking one iron ore block with a diamond pickaxe
 removed all three connected ore blocks in the same world and JVM.
 
+MCM8 0.1.5 checks module and parent-loader package conflicts before runtime
+injection. It reuses identical library archives already present and stages
+incompatible replacements for the next launch. With Essential 1.5.2.1 active,
+the catalog staged KotlinLangForge and Veinminer without replacing Essential's
+Kotlin runtime. Starting a test client with all three installed allowed normal
+vein mining. Without the conflicting runtime, the catalog still activated
+Veinminer and mined the connected ore blocks in the original process.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、

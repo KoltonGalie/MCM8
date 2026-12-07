@@ -598,7 +598,11 @@ public final class HotAddEngine {
             // manifest, so it no longer collides with the nested "sodium" module.
             extraJars.add(SecureJar.from(JarContents.of(jar)));
         }
-        run.moduleNames = ModuleInjector.addToGameLayer(newFileInfos, extraJars);
+        try {
+            run.moduleNames = ModuleInjector.addToGameLayer(newFileInfos, extraJars);
+        } catch (ModuleInjector.ModuleConflict conflict) {
+            return fail(rollback, Stage.MODULE, FailureKind.CAPABILITY, conflict.getMessage());
+        }
         if (run.stockFieldAccess) {
             try {
                 String moduleName = run.modFile.getSecureJar().name();

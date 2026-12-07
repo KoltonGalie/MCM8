@@ -8,6 +8,7 @@ import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.moddiscovery.ModFile;
 import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 
+import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
@@ -16,6 +17,9 @@ import java.lang.module.ModuleDescriptor;
 import java.lang.module.ModuleReference;
 import java.lang.module.ResolvedModule;
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,7 +45,13 @@ public final class ModuleInjector {
      * "Module ... is already defined".
      */
     private static final Map<String, Module> DEFINED_MODULES = new HashMap<>();
-    private static final Map<String, java.nio.file.Path> DEFINED_PATHS = new HashMap<>();
+    private static final Map<String, Path> DEFINED_PATHS = new HashMap<>();
+
+    static final class ModuleConflict extends IllegalStateException {
+        ModuleConflict(String detail) {
+            super(detail + ". Restart so NeoForge can resolve the libraries together.");
+        }
+    }
 
     /**
      * Full snapshot of the maps that {@link #addToGameLayer} mutates. Read
@@ -191,19 +201,48 @@ public final class ModuleInjector {
             }
         }
 
+        // ModuleClassLoader searches local packages before delegating to a parent.
+        // An injected copy can shadow classes already resolved by the running JVM.
+        Map<String, ClassLoader> parentLoaders = UnsafeAccess.get(moduleClassLoader,
+                ModuleClassLoader.class, "parentLoaders");
+        List<Source> newSources = new ArrayList<>();
         for (Source source : sources) {
+            ModuleDescriptor descriptor = source.reference().descriptor();
+            Module active = gameLayer.findModule(descriptor.name()).orElse(null);
+            Path incoming = source.jar().getPrimaryPath();
+            if (active != null && active != DEFINED_MODULES.get(descriptor.name())) {
+                Path existing = moduleArchive(active);
+                if (source.extra() && sameArchive(incoming, existing)) {
+                    ModReloader.LOGGER.info("[MCM8] Reusing existing library {}", descriptor.name());
+                    continue;
+                }
+                String activeName = existing == null ? active.getName() : existing.getFileName().toString();
+                throw new ModuleConflict(activeName + " is already loaded and conflicts with " + incoming.getFileName());
+            }
+
+            for (String pkg : descriptor.packages()) {
+                ClassLoader parent = parentLoaders.get(pkg);
+                if (parent != null && parent != gameLoader) {
+                    throw new ModuleConflict(incoming.getFileName() + " would replace the already loaded library package "
+                            + pkg + " in " + parent.getName());
+                }
+            }
+            newSources.add(source);
+        }
+
+        for (Source source : newSources) {
             SecureJar secureJar = source.jar();
             ModuleReference reference = source.reference();
             String moduleName = reference.descriptor().name();
             Module module = DEFINED_MODULES.get(moduleName);
-            java.nio.file.Path primaryPath = secureJar.getPrimaryPath();
+            Path primaryPath = secureJar.getPrimaryPath();
             if (module == null) {
                 module = (Module) moduleCtor.invoke(gameLayer, moduleClassLoader,
                         reference.descriptor(), reference.location().orElseThrow());
                 DEFINED_MODULES.put(moduleName, module);
                 DEFINED_PATHS.put(moduleName, primaryPath);
             } else {
-                java.nio.file.Path previous = DEFINED_PATHS.get(moduleName);
+                Path previous = DEFINED_PATHS.get(moduleName);
                 if (previous != null && !previous.equals(primaryPath)) {
                     throw new IllegalStateException("Module name " + moduleName
                             + " was already used by " + previous
@@ -280,4 +319,38 @@ public final class ModuleInjector {
 
         return addedNames;
     }
+
+    private static Path moduleArchive(Module module) {
+        return module.getLayer().configuration().findModule(module.getName())
+                .flatMap(resolved -> resolved.reference().location())
+                .map(ModuleInjector::archivePath)
+                .orElse(null);
+    }
+
+    private static boolean sameArchive(Path incoming, Path existing) {
+        if (existing == null || !Files.isRegularFile(existing)) return false;
+        try {
+            return Files.mismatch(incoming, existing) == -1;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    static Path archivePath(URI location) {
+        try {
+            if ("file".equals(location.getScheme())) return Path.of(location).toAbsolutePath().normalize();
+            if ("union".equals(location.getScheme())) {
+                String path = location.getPath();
+                int delimiter = path.lastIndexOf('#');
+                if (delimiter > 0) {
+                    return Path.of(new URI("file", null, path.substring(0, delimiter), null))
+                            .toAbsolutePath().normalize();
+                }
+            }
+        } catch (URISyntaxException | IllegalArgumentException ignored) {
+            // A non-file location cannot be compared against an incoming archive.
+        }
+        return null;
+    }
+
 }
