@@ -69,9 +69,18 @@ public final class RuntimeLanguageProviders {
             libraries.add(primary);
             var snapshot = ModuleInjector.snapshot();
             rollback.add("language provider modules", () -> ModuleInjector.restore(snapshot));
-            ModuleInjector.addToGameLayer(List.of(), libraries);
+            ModuleLayer providerLayer = FMLLoader.getGameLayer();
+            try {
+                ModuleInjector.addToGameLayer(List.of(), libraries);
+            } catch (ModuleInjector.ModuleConflict conflict) {
+                if (bundled.libraryJars().isEmpty()) throw conflict;
+                var isolated = new ModuleInjector.IsolatedLoader(providerLayer);
+                ModuleInjector.addToLayer(List.of(), libraries, isolated);
+                providerLayer = isolated.layer();
+                ModReloader.LOGGER.info("[MCM8] Isolated language libraries for {}", archive.getFileName());
+            }
 
-            ClassLoader gameLoader = FMLLoader.getGameLayer().findLoader(primary.name());
+            ClassLoader gameLoader = providerLayer.findLoader(primary.name());
             Map<String, Object> before = UnsafeAccess.get(loader, LanguageProviderLoader.class, "languageProviderMap");
             List<IModLanguageLoader> beforeList = UnsafeAccess.get(loader, LanguageProviderLoader.class, "languageProviders");
             Map<String, Object> updated = new HashMap<>(before);
@@ -79,7 +88,7 @@ public final class RuntimeLanguageProviders {
             List<String> names = new ArrayList<>();
             for (String implementation : implementations.stream().sorted().toList()) {
                 Class<?> type = Class.forName(implementation, false, gameLoader);
-                if (type.getModule() != FMLLoader.getGameLayer().findModule(primary.name()).orElseThrow()) {
+                if (type.getModule() != providerLayer.findModule(primary.name()).orElseThrow()) {
                     throw new IllegalStateException("another module owns " + implementation);
                 }
                 IModLanguageLoader provider = type.asSubclass(IModLanguageLoader.class).getConstructor().newInstance();

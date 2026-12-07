@@ -589,7 +589,6 @@ public final class HotAddEngine {
         run.coremodJars = coremodJars;
 
         ModuleInjector.Snapshot moduleSnapshot = ModuleInjector.snapshot();
-        rollback.add("module layer", () -> ModuleInjector.restore(moduleSnapshot));
         List<ModFileInfo> newFileInfos = new ArrayList<>(NestedMods.fileInfos(run.nestedMods));
         List<SecureJar> extraJars = new ArrayList<>(nested.libraryJars());
         if (primaryNested == null) {
@@ -601,7 +600,23 @@ public final class HotAddEngine {
             extraJars.add(SecureJar.from(JarContents.of(jar)));
         }
         try {
-            run.moduleNames = ModuleInjector.addToGameLayer(newFileInfos, extraJars);
+            var isolatedLoaders = isolatedLoaders(run);
+            if (isolatedLoaders.isEmpty()) {
+                rollback.add("module layer", () -> ModuleInjector.restore(moduleSnapshot));
+                run.moduleNames = ModuleInjector.addToGameLayer(newFileInfos, extraJars);
+            } else {
+                if (isolatedLoaders.size() != 1 || newFileInfos.size() != 1 || !extraJars.isEmpty()
+                        || !run.mixinConfigs.isEmpty() || run.registryContent
+                        || !run.modFile.getCoreMods().isEmpty() || LateCoremod.hasService(jar)) {
+                    throw new ModuleInjector.ModuleConflict(ids + " needs startup transforms with its language libraries");
+                }
+                var isolated = isolatedLoaders.getFirst();
+                var privateSnapshot = ModuleInjector.snapshot(isolated);
+                rollback.add("isolated language modules", () -> ModuleInjector.restore(privateSnapshot, isolated));
+                rollback.add("module layer", () -> ModuleInjector.restore(moduleSnapshot));
+                run.moduleNames = ModuleInjector.addToLayer(newFileInfos, extraJars, isolated);
+                ModuleInjector.exposeMod(isolated, run.modFile.getSecureJar().name());
+            }
         } catch (ModuleInjector.ModuleConflict conflict) {
             return fail(rollback, Stage.MODULE, FailureKind.CAPABILITY, conflict.getMessage());
         }
@@ -617,6 +632,26 @@ public final class HotAddEngine {
             }
         }
         return null;
+    }
+
+    private static List<ModuleInjector.IsolatedLoader> isolatedLoaders(Run run) {
+        Set<ModuleInjector.IsolatedLoader> scopes = new LinkedHashSet<>();
+        for (var provider : run.modFile.getLoaders()) {
+            if (provider.getClass().getClassLoader() instanceof ModuleInjector.IsolatedLoader loader) scopes.add(loader);
+        }
+        var layer = net.neoforged.fml.loading.FMLLoader.getGameLayer();
+        for (var info : run.newInfos) {
+            for (var dependency : info.getDependencies()) {
+                var loaded = ModList.get().getModFileById(dependency.getModId());
+                if (loaded != null && loaded.getFile() instanceof ModFile file) {
+                    Module module = layer.findModule(file.getSecureJar().name()).orElse(null);
+                    if (module != null && module.getClassLoader() instanceof ModuleInjector.IsolatedLoader loader) {
+                        scopes.add(loader);
+                    }
+                }
+            }
+        }
+        return List.copyOf(scopes);
     }
 
     /** MIXIN: register configs, then redefine already-loaded targets. */

@@ -13,6 +13,7 @@ import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
 import java.lang.module.Configuration;
+import java.lang.module.ModuleFinder;
 import java.lang.module.ModuleDescriptor;
 import java.lang.module.ModuleReference;
 import java.lang.module.ResolvedModule;
@@ -47,6 +48,47 @@ public final class ModuleInjector {
     private static final Map<String, Module> DEFINED_MODULES = new HashMap<>();
     private static final Map<String, Path> DEFINED_PATHS = new HashMap<>();
 
+    static final class IsolatedLoader extends ModuleClassLoader {
+        private final ModuleLayer layer;
+        private final ClassLoader gameLoader;
+        private final MethodHandle transformGameClass;
+        private final Map<String, Module> modules = new HashMap<>();
+        private final Map<String, Path> paths = new HashMap<>();
+
+        IsolatedLoader(ModuleLayer parent) throws ReflectiveOperationException {
+            this(parent, parent.configuration().resolve(ModuleFinder.of(), ModuleFinder.of(), Set.of()));
+        }
+
+        private IsolatedLoader(ModuleLayer parent, Configuration configuration) throws ReflectiveOperationException {
+            super("MCM8 language libraries", configuration, List.of(parent), parent.findLoader("neoforge"));
+            gameLoader = parent.findLoader("neoforge");
+            transformGameClass = UnsafeAccess.trusted().findVirtual(ModuleClassLoader.class,
+                    "maybeTransformClassBytes",
+                    MethodType.methodType(byte[].class, byte[].class, String.class, String.class))
+                    .bindTo(gameLoader);
+            layer = parent.defineModules(configuration, ignored -> this);
+        }
+
+        ModuleLayer layer() {
+            return layer;
+        }
+
+        @Override
+        protected byte[] maybeTransformClassBytes(byte[] bytes, String name, String reason) {
+            int dot = name.lastIndexOf('.');
+            if (dot == -1) return bytes;
+            Map<String, ClassLoader> exported = UnsafeAccess.get(gameLoader, ModuleClassLoader.class, "parentLoaders");
+            if (exported.get(name.substring(0, dot)) != this) return bytes;
+            try {
+                return (byte[]) transformGameClass.invokeExact(bytes, name, reason);
+            } catch (RuntimeException | Error failure) {
+                throw failure;
+            } catch (Throwable failure) {
+                throw new LinkageError("Cannot transform isolated mod class " + name, failure);
+            }
+        }
+    }
+
     static final class ModuleConflict extends IllegalStateException {
         ModuleConflict(String detail) {
             super(detail + ". Restart so NeoForge can resolve the libraries together.");
@@ -62,15 +104,20 @@ public final class ModuleInjector {
                            Set<ResolvedModule> configurationModules,
                            Map<String, ResolvedModule> configurationNameToModule,
                            Map<String, Object> resolvedRoots,
-                           Map<String, Object> packageLookup) {
+                           Map<String, Object> packageLookup,
+                           Map<String, ClassLoader> parentLoaders) {
     }
 
     private ModuleInjector() {
     }
 
     public static Snapshot snapshot() throws Throwable {
-        var gameLayer = FMLLoader.getGameLayer();
-        ClassLoader gameLoader = gameLayer.findLoader("neoforge");
+        return snapshot(null);
+    }
+
+    static Snapshot snapshot(IsolatedLoader isolated) throws Throwable {
+        var gameLayer = isolated == null ? FMLLoader.getGameLayer() : isolated.layer();
+        ClassLoader gameLoader = isolated == null ? gameLayer.findLoader("neoforge") : isolated;
         if (!(gameLoader instanceof ModuleClassLoader moduleClassLoader)) {
             throw new IllegalStateException("game layer loader is not ModuleClassLoader: " + gameLoader);
         }
@@ -92,12 +139,17 @@ public final class ModuleInjector {
                 new HashMap<>(UnsafeAccess.get(gameLayer, ModuleLayer.class, "nameToModule")),
                 new HashSet<>(configuration.modules()),
                 new HashMap<>(UnsafeAccess.get(configuration, Configuration.class, "nameToModule")),
-                resolvedRoots, packageLookup);
+                resolvedRoots, packageLookup, new HashMap<>(UnsafeAccess.get(
+                        moduleClassLoader, ModuleClassLoader.class, "parentLoaders")));
     }
 
     public static void restore(Snapshot snapshot) throws Throwable {
-        var gameLayer = FMLLoader.getGameLayer();
-        ClassLoader gameLoader = gameLayer.findLoader("neoforge");
+        restore(snapshot, null);
+    }
+
+    static void restore(Snapshot snapshot, IsolatedLoader isolated) throws Throwable {
+        var gameLayer = isolated == null ? FMLLoader.getGameLayer() : isolated.layer();
+        ClassLoader gameLoader = isolated == null ? gameLayer.findLoader("neoforge") : isolated;
         if (!(gameLoader instanceof ModuleClassLoader moduleClassLoader)) {
             throw new IllegalStateException("game layer loader is not ModuleClassLoader: " + gameLoader);
         }
@@ -114,6 +166,8 @@ public final class ModuleInjector {
                 new HashMap<>(snapshot.resolvedRoots()));
         UnsafeAccess.set(moduleClassLoader, ModuleClassLoader.class, "packageLookup",
                 new HashMap<>(snapshot.packageLookup()));
+        UnsafeAccess.set(moduleClassLoader, ModuleClassLoader.class, "parentLoaders",
+                new HashMap<>(snapshot.parentLoaders()));
         UnsafeAccess.set(gameLayer, ModuleLayer.class, "servicesCatalog", null);
     }
 
@@ -129,18 +183,24 @@ public final class ModuleInjector {
      */
     public static Set<String> addToGameLayer(java.util.Collection<ModFileInfo> newFiles,
                                              java.util.Collection<SecureJar> extraJars) throws Throwable {
-        var gameLayer = FMLLoader.getGameLayer();
-        ClassLoader gameLoader = gameLayer.findLoader("neoforge");
+        return addToLayer(newFiles, extraJars, null);
+    }
+
+    static Set<String> addToLayer(java.util.Collection<ModFileInfo> newFiles,
+                                  java.util.Collection<SecureJar> extraJars,
+                                  IsolatedLoader isolated) throws Throwable {
+        var gameLayer = isolated == null ? FMLLoader.getGameLayer() : isolated.layer();
+        ClassLoader gameLoader = isolated == null ? gameLayer.findLoader("neoforge") : isolated;
+        Map<String, Module> defined = isolated == null ? DEFINED_MODULES : isolated.modules;
+        Map<String, Path> definedPaths = isolated == null ? DEFINED_PATHS : isolated.paths;
         if (!(gameLoader instanceof ModuleClassLoader moduleClassLoader)) {
             throw new IllegalStateException("game layer loader is not ModuleClassLoader: " + gameLoader);
         }
         Configuration configuration = gameLayer.configuration();
 
         Set<Module> modules = new HashSet<>(gameLayer.modules());
-        Map<String, Module> nameToModule = new HashMap<>();
-        for (Module module : modules) {
-            nameToModule.put(module.getName(), module);
-        }
+        Map<String, Module> nameToModule = new HashMap<>(
+                UnsafeAccess.get(gameLayer, ModuleLayer.class, "nameToModule"));
 
         Set<ResolvedModule> configurationModules = new HashSet<>(configuration.modules());
         Map<String, ResolvedModule> configurationNameToModule = new HashMap<>();
@@ -206,11 +266,14 @@ public final class ModuleInjector {
         Map<String, ClassLoader> parentLoaders = UnsafeAccess.get(moduleClassLoader,
                 ModuleClassLoader.class, "parentLoaders");
         List<Source> newSources = new ArrayList<>();
+        Set<String> isolatedPackages = new HashSet<>();
         for (Source source : sources) {
             ModuleDescriptor descriptor = source.reference().descriptor();
-            Module active = gameLayer.findModule(descriptor.name()).orElse(null);
+            Module active = isolated == null
+                    ? gameLayer.findModule(descriptor.name()).orElse(null)
+                    : nameToModule.get(descriptor.name());
             Path incoming = source.jar().getPrimaryPath();
-            if (active != null && active != DEFINED_MODULES.get(descriptor.name())) {
+            if (active != null && (isolated != null || active != defined.get(descriptor.name()))) {
                 Path existing = moduleArchive(active);
                 if (source.extra() && sameArchive(incoming, existing)) {
                     ModReloader.LOGGER.info("[MCM8] Reusing existing library {}", descriptor.name());
@@ -222,9 +285,14 @@ public final class ModuleInjector {
 
             for (String pkg : descriptor.packages()) {
                 ClassLoader parent = parentLoaders.get(pkg);
-                if (parent != null && parent != gameLoader) {
+                if (parent != null && parent != gameLoader && isolated == null) {
                     throw new ModuleConflict(incoming.getFileName() + " would replace the already loaded library package "
                             + pkg + " in " + parent.getName());
+                }
+                if (isolated != null) {
+                    if (!isolatedPackages.add(pkg) || packageLookup.containsKey(pkg)) {
+                        throw new ModuleConflict(incoming.getFileName() + " overlaps an isolated library package " + pkg);
+                    }
                 }
             }
             newSources.add(source);
@@ -234,15 +302,15 @@ public final class ModuleInjector {
             SecureJar secureJar = source.jar();
             ModuleReference reference = source.reference();
             String moduleName = reference.descriptor().name();
-            Module module = DEFINED_MODULES.get(moduleName);
+            Module module = defined.get(moduleName);
             Path primaryPath = secureJar.getPrimaryPath();
             if (module == null) {
                 module = (Module) moduleCtor.invoke(gameLayer, moduleClassLoader,
                         reference.descriptor(), reference.location().orElseThrow());
-                DEFINED_MODULES.put(moduleName, module);
-                DEFINED_PATHS.put(moduleName, primaryPath);
+                defined.put(moduleName, module);
+                definedPaths.put(moduleName, primaryPath);
             } else {
-                Path previous = DEFINED_PATHS.get(moduleName);
+                Path previous = definedPaths.get(moduleName);
                 if (previous != null && !previous.equals(primaryPath)) {
                     throw new IllegalStateException("Module name " + moduleName
                             + " was already used by " + previous
@@ -318,6 +386,26 @@ public final class ModuleInjector {
         UnsafeAccess.set(gameLayer, ModuleLayer.class, "servicesCatalog", null);
 
         return addedNames;
+    }
+
+    /** FML must find the mod's module. Its private libraries remain invisible to the game loader. */
+    static void exposeMod(IsolatedLoader isolated, String name) {
+        ModuleLayer game = FMLLoader.getGameLayer();
+        ClassLoader loader = game.findLoader("neoforge");
+        Module mod = isolated.layer().findModule(name).orElseThrow();
+        Map<String, Module> names = new HashMap<>(UnsafeAccess.get(game, ModuleLayer.class, "nameToModule"));
+        if (game.findModule(name).isPresent()) throw new ModuleConflict("Existing game module " + name);
+        names.put(name, mod);
+        Map<String, ResolvedModule> local = UnsafeAccess.get(loader, ModuleClassLoader.class, "packageLookup");
+        Map<String, ClassLoader> parents = new HashMap<>(UnsafeAccess.get(
+                loader, ModuleClassLoader.class, "parentLoaders"));
+        for (String pkg : mod.getPackages()) {
+            if (local.containsKey(pkg) || parents.putIfAbsent(pkg, isolated) != null) {
+                throw new ModuleConflict("Existing game package " + pkg);
+            }
+        }
+        UnsafeAccess.set(loader, ModuleClassLoader.class, "parentLoaders", parents);
+        UnsafeAccess.set(game, ModuleLayer.class, "nameToModule", names);
     }
 
     private static Path moduleArchive(Module module) {

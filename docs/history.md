@@ -2754,3 +2754,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Expanded runtime access-transformer support to eligible field writes and calls to named methods. Verified the member descriptors before mod construction and limited transformed calls to the candidate module. Rules solely targeting data generation can be skipped during play.
 - Installed Cloth Config 15.0.140 through the Modrinth catalog on stock Java 21 and rendered its configuration screen in the same world. Repeated the live Veinminer 2.14.1 mining test and broke all three connected ores in the original process and after reopening a copy of the saved world.
 - Added regression tests for private virtual calls, final instance field access, and rejection of static final writes.
+
+## 2026-12-07 — Isolated language libraries
+
+- Reproduced the restart dialog in an Essential 1.5.2.1 instance using MCM8 0.1.6. Essential's Kotlin 2.3.0 already owned packages that KotlinLangForge 2.20.1 provides with Kotlin 2.5.0.
+- On a bundled language provider conflict, loaded its libraries and eligible mods into a private loader. FML can discover the mod module, and the normal game loader continues to resolve Essential's Kotlin classes.
+- Verified the Modrinth catalog install, three-block Veinminer gameplay, and a subsequent Cloth Config install and configuration screen in one running single-player world on stock Java 21.
+- Injected a failure after FML registered the isolated mod. Rollback removed its module and mod-list entries, preserved the original Kotlin loader and integrated server, and kept the runtime ready for further installs.

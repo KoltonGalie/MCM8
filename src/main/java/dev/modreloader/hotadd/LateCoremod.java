@@ -142,6 +142,10 @@ public final class LateCoremod {
     private LateCoremod() {
     }
 
+    static boolean hasService(Path jar) throws Exception {
+        return !readService(jar).isEmpty();
+    }
+
     /**
      * Builds the dedicated module layer for every jar that declares an
      * {@code ICoreMod}. This must run <b>before</b> the jar is injected into the game

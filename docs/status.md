@@ -123,6 +123,15 @@ three connected ore blocks after a live catalog install and after reopening
 the saved world. Structural class changes and incompatible startup libraries
 can still require a restart.
 
+MCM8 0.1.7 can privately load a language provider's bundled dependencies
+when they conflict with an active library. Compatible mods use the private
+loader while Minecraft and existing mods keep their original libraries.
+With Essential 1.5.2.1 already active on stock Java 21, KotlinLangForge
+2.20.1 and Veinminer 2.14.1 installed from the catalog and mined three
+connected ores in the original world. Cloth Config then installed and
+rendered in that same session. Mods that need startup transforms or cannot
+share one isolated dependency group retain the restart fallback.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、
