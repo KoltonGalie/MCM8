@@ -175,7 +175,7 @@ public final class HotAddWhy {
             lines.add("verdict: hot-add with mixins" + caveat);
             // Without JBR the add is still attempted: layout-preserving mixins apply,
             // layout-changing targets are refused per target. Only a missing
-            // MixinRuntime actually blocks it.
+            // an unavailable Mixin processor blocks it.
             return !inspection.mixinRuntimeMissing();
         }
         lines.add("verdict: hot-add (no mixins, no registry content)");
@@ -202,7 +202,7 @@ public final class HotAddWhy {
                     + "still attempted" + JbrSupport.hint();
         }
         if (!MixinRuntimeSupport.available()) {
-            return "; " + MixinRuntimeSupport.name() + " is not installed";
+            return "; " + MixinRuntimeSupport.name() + " is unavailable";
         }
         return "";
     }

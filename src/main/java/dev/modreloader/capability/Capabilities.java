@@ -6,7 +6,6 @@ import dev.modreloader.Platform;
 import dev.modreloader.inspect.MixinRuntimeApi;
 import dev.modreloader.reflect.LaunchPluginMonitor;
 import dev.modreloader.reflect.UnsafeAccess;
-import dev.modreloader.inspect.MixinRuntimeSupport;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -120,10 +119,7 @@ public final class Capabilities {
 
         for (Capability capability : Capability.values()) {
             Result result = RESULTS.get(capability);
-            if (result.blocks()
-                    && !(capability == Capability.MIXIN_HOTADD && !MixinRuntimeSupport.available())) {
-                // A missing MixinRuntime is reported by name elsewhere; this line
-                // is for framework drift that would otherwise crash mid-add.
+            if (result.blocks()) {
                 ModReloader.LOGGER.warn(
                         "[ModReloader] {}; {} will fail up front instead of crashing",
                         result.describe(), capability.essential() ? "every hot-add" : "mods that need it");
@@ -203,18 +199,12 @@ public final class Capabilities {
 
     private static Result checkMixinHotAdd() {
         List<String> missing = new ArrayList<>();
-        if (!MixinRuntimeSupport.available()) {
-            missing.add(MixinRuntimeSupport.name());
-            return result(Capability.MIXIN_HOTADD, missing);
-        }
         try {
             Class<?> environment = Class.forName("org.spongepowered.asm.mixin.MixinEnvironment",
                     false, Capabilities.class.getClassLoader());
             method(environment, "getActiveTransformer", new Class<?>[0], missing);
             statics(environment, List.of("compatibility"), missing);
 
-            // The exact MixinRuntime surface is resolved by the facade that calls
-            // it, so there is one list to keep in sync instead of two.
             missing.addAll(MixinRuntimeApi.probe());
 
             // Semantic check, not a name check: issue 54's fix needs the actual

@@ -594,7 +594,7 @@ public final class HotAddEngine {
         Set<String> ids = run.ids;
         run.stagePlan.enter(Stage.MIXIN);
         // MixinStage keeps every MixinRuntime/MixinSupport reference behind
-        // one call, so a Type2 mod still works when mr is not installed.
+        // one call, so a Type2 mod still works when mr is unavailable.
         Set<String> hotIds = new LinkedHashSet<>(ids);
         hotIds.addAll(run.nestedIds);
         if (!run.mixinConfigs.isEmpty()) {
@@ -608,7 +608,7 @@ public final class HotAddEngine {
             if (!MixinRuntimeSupport.available()) {
                 return fail(rollback, Stage.MIXIN, FailureKind.MIXIN_RUNTIME,
                         ids + " declares mixins but " + MixinRuntimeSupport.name()
-                                + " is not installed");
+                                + " is unavailable");
             }
             Capabilities.Result mixinCapability =
                     Capabilities.get(Capabilities.Capability.MIXIN_HOTADD);
@@ -626,8 +626,12 @@ public final class HotAddEngine {
                 // generic "mixin setup failed".
                 boolean needsJbr = !dev.modreloader.inspect.JbrSupport.available()
                         && (mixinError.contains("layout") || mixinError.contains("enhanced"));
+                boolean rejectedTarget = mixinError.contains("transform unloaded target ")
+                        || mixinError.contains("redefine ") || mixinError.contains("redefining ");
+                FailureKind kind = needsJbr ? FailureKind.JBR_REQUIRED
+                        : rejectedTarget ? FailureKind.MIXIN_TARGET : FailureKind.MIXIN_CONFIG;
                 return fail(rollback, Stage.MIXIN,
-                        needsJbr ? FailureKind.JBR_REQUIRED : FailureKind.MIXIN_CONFIG,
+                        kind,
                         "mixin setup failed for " + ids + ": " + mixinError);
             }
             run.mixinsSettled = true;

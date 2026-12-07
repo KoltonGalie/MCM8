@@ -1,14 +1,18 @@
 package dev.modreloader.client;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.modreloader.ModReloader;
 import dev.modreloader.command.ReloaderCommands;
+import dev.modreloader.hotadd.LiveSwitch;
 import dev.modreloader.ui.ModReloaderScreen;
 import dev.modreloader.watch.ModsFolderWatcher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.fml.ModList;
 
 import java.util.List;
 
@@ -27,7 +31,47 @@ public final class ClientCommands {
      */
     public static void register(RegisterClientCommandsEvent event) {
         ReloaderCommands.remember(event.getDispatcher());
-        event.getDispatcher().register(withGui(ReloaderCommands.tree()));
+        var root = withGui(ReloaderCommands.tree()).then(switchCommand());
+        root.then(Commands.literal("menu").executes(context -> {
+            Minecraft minecraft = Minecraft.getInstance();
+            minecraft.setScreen(new CatalogScreen(minecraft.screen));
+            return 1;
+        }));
+        CatalogCommands.attach(root);
+        event.getDispatcher().register(root);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> switchCommand() {
+        return Commands.literal("switch")
+                .then(switchAction("preview", LiveSwitch.Action.PREVIEW))
+                .then(switchAction("off", LiveSwitch.Action.OFF))
+                .then(switchAction("on", LiveSwitch.Action.ON))
+                .then(switchAction("status", LiveSwitch.Action.STATUS));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> switchAction(String name, LiveSwitch.Action action) {
+        return Commands.literal(name)
+                .then(Commands.argument("mod", StringArgumentType.word())
+                        .suggests((context, suggestions) -> {
+                            ModList.get().getMods().stream()
+                                    .map(mod -> mod.getModId())
+                                    .filter(id -> id.startsWith(suggestions.getRemaining()))
+                                    .sorted()
+                                    .forEach(suggestions::suggest);
+                            return suggestions.buildFuture();
+                        })
+                        .executes(context -> {
+                            String id = StringArgumentType.getString(context, "mod");
+                            LiveSwitch.Result result = LiveSwitch.run(id, action);
+                            Component message = Component.literal(result.message());
+                            ModActivity.add("Installed", message, !result.ok());
+                            if (!result.ok()) {
+                                context.getSource().sendFailure(message);
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> message, false);
+                            return 1;
+                        }));
     }
 
     public static LiteralArgumentBuilder<CommandSourceStack> withGui(

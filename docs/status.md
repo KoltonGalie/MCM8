@@ -1,7 +1,93 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-11-21
+> 最后更新：2026-12-07
+
+## MCM8 fork
+
+NeoForge 21.1.265 adds `/modreloader switch preview|off|on|status <mod-id>`
+for eligible client game-event listeners in this fork. The switch is scoped
+to the current game session. The Gradle build includes focused tests for
+preview isolation, refusal, callback ordering, cancellation, and repeated toggles.
+An in-game smoke test on stock Java 21 exercised the four client commands
+with a packaged tick-listener fixture. Two switch cycles passed, including
+saving and reopening a world while the listener was paused.
+
+Catalog search, checksum-verified installation, and pinned shared-session
+staging now support Modrinth and credentialed CurseForge access. AppleSkin
+hot-loaded from Modrinth in a running world. Nullscape loaded after the same
+test save reopened and its standard backup prompt was accepted. Installing
+Controlling and its Searchables dependency relaunched the client and reopened
+the original save. The shared offer codec has a bounded packet test.
+Authenticated CurseForge requests and live Essential sessions still need
+end-to-end testing.
+
+The title and pause menus now open the catalog. A two-client LAN smoke test
+used the host's Install for session button and the guest's approval dialog.
+Both clients verified and staged the same AppleSkin release and restarted
+automatically. The host returned to the original save. The optional Essential
+hosting-dialog handoff still needs testing with a live Essential session.
+
+The dashboard now has Browse, Installed, Players, and Activity tabs.
+Installed mods can be checked for live switching and compared with the
+latest compatible Modrinth release. Players shows the current roster and
+host-side readiness. Local JAR drops go to the existing review queue. The
+dashboard was exercised at two GUI scales with two real LAN clients, including
+catalog search, the player roster, and the automatic shared restart flow.
+
+Catalog installs now recognize NeoForge launch libraries, perform archive checks
+and staging in the background, and offer Restart now or Restart later. Activity
+lists the files waiting for a restart. Essential 1.5.2.1 downloaded from Modrinth,
+stayed pending while the original world remained open, then loaded after a managed
+restart that reopened the same world.
+
+The dashboard now searches as you type, loads catalog thumbnails in the
+background, and marks recognized local files in Browse. A NeoForge 21.1.265
+client recognized a manually installed Modrinth AppleSkin file and displayed it
+at GUI scales 1 and 2. A two-JAR fixture activated its dependency and dependent
+on separate client ticks in the original world. The Essential 1.5.2.1 live
+probe with MixinRuntime 1.0.2 on stock Java 21.0.10 stopped in mixin setup.
+The probe found missing Kotlin dependencies, startup-only custom injection
+points, and class-layout changes. The official Essential install still stages
+for the next launch.
+
+A two-client LAN test staged the same pinned AppleSkin JAR on both clients.
+The guest chose Restart later, both players stayed connected, and the host's
+Players tab exposed the restart action.
+
+In an isolated NeoForge 21.1.265 client on enhanced JBR 21.0.11, an Essential
+1.5.2.1 probe supplied the bundled Kotlin modules, used NeoForge's already
+initialized MixinExtras, and replayed the client hooks and key registration.
+The probe entered a new single-player world. Multiplayer and shared resource
+packs remain unverified, and the probe exposed failures in both paths.
+The same probe verified that a failed first-load mixin now rolls back
+and leaves the title screen responsive. Catalog installs continue to use
+Essential's normal startup path.
+
+A follow-up test used a loopback listener with authentication disabled only
+inside the ephemeral test world. A normally launched Essential 1.5.2.1 guest
+joined the enhanced-JBR host after Essential was loaded live, changed a block,
+disconnected, and rejoined. The host stayed in the same process. The test
+prototype included a development mapping fix and initialized the already
+loaded armor-rendering state. Essential's authenticated invite and relay
+flow still needs a live test.
+
+Prism Launcher restarts now save and close the running game, then ask Prism to
+launch the same instance. This avoids replaying Prism's bootstrap command or the
+command line rewritten by Sodium on Windows. A Windows launcher test double
+started a second NeoForge client and reopened the original save. The authenticated
+Prism instance still needs a live test.
+
+MCM8 0.1.2 connects directly to NeoForge's active Mixin processor.
+On stock Java 21, eligible private injected methods can be hosted in a hidden
+nestmate while the already-loaded target keeps its JVM schema. A test changed
+the behavior of the loaded Minecraft class in the same running world. AppleSkin
+downloaded from Modrinth and activated in that JVM. The catalog also activated
+an add-only block and datapack fixture and reopened the original single-player
+save without replacing the client. Searchables and Controlling activated in
+the same running world on enhanced JBR. Mouse Tweaks adds an interface to an
+already-loaded screen, and the JBR test rejected the redefine. The official
+Essential startup library still stages for a client restart.
 
 ## 一句话
 

@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.Mixins;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfig;
 import org.spongepowered.asm.mixin.transformer.Config;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
+import org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError;
 
 import java.io.InputStream;
 import java.lang.instrument.ClassDefinition;
@@ -41,7 +42,7 @@ import dev.modreloader.reflect.LaunchPluginMonitor;
  * Runtime Mixin plumbing for hot-added mods.
  *
  * <p>Mixin normally freezes its config list after startup. This class reopens it
- * through MixinRuntime (dev-only dependency), registers the configs declared by
+ * through NeoForge’s active transformer, registers the configs declared by
  * the new mod, and applies the new mixins to every target:
  *
  * <ul>
@@ -117,7 +118,7 @@ public final class MixinSupport {
 
         List<String> apiProblems = MixinRuntimeApi.probe();
         if (!apiProblems.isEmpty()) {
-            errors.add("MixinRuntime (mr) is unusable: " + apiProblems);
+            errors.add("NeoForge’s active Mixin processor is unusable: " + apiProblems);
             return new Report(configNames, registered, skipped, List.of(), List.of(), List.of(),
                     List.of(), errors, warnings);
         }
@@ -151,8 +152,7 @@ public final class MixinSupport {
             try {
                 loadedConfigs.add(loadConfig(config.config(), modId));
             } catch (Throwable t) {
-                errors.add("register " + config.config() + ": " + t.getClass().getSimpleName()
-                        + ": " + t.getMessage());
+                errors.add("register " + config.config() + ": " + describe(t));
                 ModReloader.LOGGER.error("[ModReloader] mixin config registration failed: {}",
                         config.config(), t);
             }
@@ -588,6 +588,20 @@ public final class MixinSupport {
                 continue;
             }
             String layout = layoutChange(original, mixed);
+            boolean changesMethods = MixinMethodSidecar.changesMethods(original, mixed);
+            if (layout == null && changesMethods && !dev.modreloader.inspect.JbrSupport.available()) {
+                try {
+                    byte[] fitted = MixinMethodSidecar.fit(type, original, mixed, instrumentation);
+                    if (fitted != null) {
+                        mixedBytes.put(dotted, fitted);
+                        ModReloader.LOGGER.info("[ModReloader] moved private mixin methods for {} into a sidecar", dotted);
+                        continue;
+                    }
+                } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+                    ModReloader.LOGGER.debug("[ModReloader] could not link mixin method sidecar for {}", dotted, failure);
+                }
+                layout = "changes methods that cannot be moved into a sidecar";
+            }
             if (layout != null) {
                 if (!dev.modreloader.inspect.JbrSupport.available()) {
                     // Measured: JBR's enhanced redefinition does accept an added
@@ -682,6 +696,10 @@ public final class MixinSupport {
                     eager.add(dotted);
                     ModReloader.LOGGER.info(
                             "[ModReloader] eagerly loaded mixin target (mixed on load): {}", dotted);
+                } catch (MixinTransformerError t) {
+                    // A target that was found but failed transformation won't become
+                    // usable when a player first reaches the affected feature.
+                    errors.add("transform unloaded target " + dotted + ": " + describe(t));
                 } catch (Throwable t) {
                     deferred.add(dotted);
                     ModReloader.LOGGER.warn("[ModReloader] cannot eagerly load mixin target {}: {}",

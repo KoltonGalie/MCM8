@@ -2668,3 +2668,66 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
   （`enhancedRedefinition=true`、late AT enabled）。jar 仍在 `mods/`，Create 按启动加载（未走热加）。
   同会话发现同意页正文遮挡按钮，已修复（构建/单测通过，视觉复验待下次无 JBR 会话）。
 - tag `v0.1.1`；GitHub Release 附 jar。
+
+## 2026-12-06 — Neo Live Switch
+
+- Added read-only previews and reversible pause/resume for eligible client game-event listeners.
+- Verified the in-world client commands with NeoForge 21.1.265 and stock Java 21.0.10. A packaged fixture stopped ticking during two pauses, including after reopening the saved world, and resumed when enabled.
+- Added event-bus regression tests for ordering, cancellation, preview, refusal, and multiple switch cycles.
+
+## 2026-12-06 — Catalog and session staging
+
+- Added in-game catalog lookup, required dependency resolution and checksum-verified downloads for Modrinth and credentialed CurseForge.
+- Verified a Modrinth AppleSkin live install, a Nullscape world reopen with the standard backup prompt, and a full Controlling plus Searchables client relaunch that returned to the same save.
+- Added optional host offers that let players stage exact releases and acknowledge readiness. Added tests for staged rollback, download host checks, world-data classification and bounded offers.
+
+## 2026-12-06 — Automated catalog and shared restarts
+
+- Made the title and pause menu button open the catalog with search, install, and session readiness controls. Kept the existing commands as alternate entry points.
+- Verified the host menu and guest approval dialog in two local NeoForge 21.1.265 clients. Both restarted with the same AppleSkin release, and the host reopened the original save.
+- Added a one-shot restart message for an approved plan and tests that prevent automatic commit while a required peer is unready.
+
+## 2026-12-06 — Tabbed dashboard
+
+- Replaced the catalog screen with a responsive dashboard for browsing, inspecting installed mods, reviewing player readiness, and reading recent operations.
+- Added checksum-based Modrinth update checks and drag-and-drop staging for local mod JARs.
+- Verified the connected roster, compact installed list, and catalog controls in a two-client NeoForge 21.1.265 LAN smoke test. Both clients loaded the same AppleSkin JAR after restarting, and the host reopened the original save.
+
+## 2026-12-06 — Deferred catalog restarts and launch libraries
+
+- Recognized manifest-declared NeoForge launch libraries without requiring a mod container. Checked for duplicate launcher service implementations and moved inspection, checks and publishing off the client thread.
+- Added Restart now and Restart later, pending files in Activity, and a dashboard action to restart at any time. Managed restart waits for the integrated save and replacement acknowledgment in the background.
+- Verified Essential 1.5.2.1 from Modrinth with a NeoForge 21.1.265 dev client on Java 21.0.10. The staged bytes matched the official download, the same world stayed open after deferring, and the replacement loaded Essential and reopened the original save.
+
+## 2026-12-07 — Dependency batches and reactive dashboard
+
+- Preflighted the catalog batch in dependency order and queued eligible JARs for activation on successive client ticks. Kept applied dependencies loaded when a later file failed and reported which files still needed action.
+- Added type-to-search, native navigation icons, catalog thumbnails, and file-based Installed and Pending restart badges in Browse. Moved the local JAR scan off the client thread.
+- Added host staging and guest restart deferral to session offers.
+- Verified a manually installed Modrinth AppleSkin file at GUI scales 1 and 2 and a two-JAR ordered live install on NeoForge 21.1.265. The stock Java 21.0.10 Essential 1.5.2.1 probe with MixinRuntime 1.0.2 stopped at mixin setup with no rollback errors.
+- Verified Stage for session and Restart later in two hidden LAN clients on NeoForge 21.1.265. Both staged the pinned AppleSkin JAR and stayed in the hosted world.
+
+## 2026-12-07 — Essential enhanced-runtime probe
+
+- Tested Essential 1.5.2.1 in isolated NeoForge 21.1.265 clients with MixinRuntime 1.0.2 and JBR 21.0.11+1-b1163.125. Injecting the bundled Kotlin libraries cleared the missing-class errors and exposed Essential's relocated MixinExtras trying to register with an already-initialized service.
+- A temporary test copy used the active MixinExtras and initialized the running client's Essential hook, game-thread dispatcher, and keybindings. It entered and ticked in a fresh integrated world. A server-status mixin still failed and the first resource reload encountered an uninitialized shared-pack list.
+- Made an eager Mixin transformation error fail the install with the underlying cause, so the catalog can fall back to a restart instead of reporting live activation.
+- Verified the rollback in the enhanced-runtime client. Essential's server-status mixin could not find its shadowed field on the NeoForge dev target, so the engine refused the add and the original title screen stayed responsive.
+- Ran two hidden NeoForge 21.1.265 clients with a loopback-only listener. A stock-started Essential 1.5.2.1 guest joined the enhanced-JBR live-loaded host, changed a block, disconnected, and rejoined without replacing the host process. The temporary host prototype also initialized the shared-pack list and armor-rendering state and adjusted the server-status shadow for the development mapping. No release code or authenticated Essential invite flow was tested by this simulation.
+
+## 2026-12-07 — Prism restart handoff
+
+- Traced the reported relaunch failure to Sodium rewriting the visible Windows command line. Prism supplies its launch script to Java separately, so replaying the original JVM arguments would also miss the launcher script.
+- Sent the instance ID to Prism after the saved Minecraft process exited. Verified the CLI arguments, asynchronous shutdown, and automatic reopening of the same save with a Windows launcher test double and two NeoForge 21.1.265 processes. The Gradle build passed all 138 tests.
+
+## 2026-12-07 — Built-in live Mixin support
+
+- Investigated the report against the Prism instance log. The prior runtime refused to attempt mixin hot-add without MixinRuntime, and the catalog hard-coded a refusal for all registry content.
+- Replaced the separate mod's helper API with a checked bridge to NeoForge's running Mixin processor. Scoped the startup-only loaded-target check to preparation of the candidate config, then inspected and transformed each target before redefining it.
+- Moved supported private injected methods into hidden nestmates on stock Java and linked their call sites dynamically. Verified a changed method result on the already-loaded Minecraft class during play, including access to private target state.
+- Enabled the catalog's add-only registry path in local play. Verified same-save reopening with a new block, recipe, loot table and tag. Verified the Modrinth AppleSkin install in a running world on stock Java and the Searchables and Controlling hot-adds on enhanced JBR without MixinRuntime.
+- Reproduced Mouse Tweaks' added-interface blocker on stock Java and JBR's rejection on the enhanced runtime. Categorized JVM rejection as a target failure so the catalog keeps the verified file staged for restart after rollback.
+
+## 2026-12-07 — MCM8 branding
+
+- Renamed the fork, in-game labels, and artifact to MCM8. The mod ID, commands, and network channel identifiers retain compatibility with prior builds.

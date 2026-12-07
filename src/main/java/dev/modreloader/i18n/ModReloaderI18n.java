@@ -116,7 +116,7 @@ public final class ModReloaderI18n {
 
     public static String dependencyName(String modId) {
         if (MixinRuntimeSupport.MOD_ID.equals(modId)) {
-            return MixinRuntimeSupport.name();
+            return "MixinRuntime (mr)";
         }
         return modId;
     }

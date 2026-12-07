@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -24,6 +25,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * is not there.
  */
 class ModInspectorTest {
+    @Test
+    void requiredDependencyCanBeProvidedByAnEarlierFileInALiveBatch(@TempDir Path dir) {
+        ModInspection inspection = new ModInspection(dir.resolve("child.jar"), "child.jar",
+                List.of(new ModInspection.Mod("child", "Child", "1.0")),
+                ModInspection.Tier.PIN, false, false, false, false, false, false,
+                List.of(new ModInspection.Dependency("base", "[1,2)", true, false)), List.of(), null);
+        assertFalse(inspection.canHotLoad(false, false));
+        assertFalse(inspection.canHotLoad(false, false, "other"::equals));
+        assertTrue(inspection.canHotLoad(false, false, "base"::equals));
+    }
+
     @Test
     void manifestFmlModTypeLibraryIsAGameLibrary(@TempDir Path dir) throws IOException {
         Path jar = dir.resolve("manifest-library.jar");

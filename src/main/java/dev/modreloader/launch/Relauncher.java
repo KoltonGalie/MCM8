@@ -18,6 +18,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Managed relaunch: save the game, start a new process with the same JVM and the
@@ -44,6 +47,12 @@ public final class Relauncher {
     public static final String RELAUNCHED = "modreloader.relaunched";
     private static final int WAIT_SECONDS = 2;
     private static final int MAX_LOG_TAIL = 4000;
+    private static final AtomicBoolean RESTARTING = new AtomicBoolean();
+
+    @FunctionalInterface
+    public interface RestartAction {
+        void run() throws IOException;
+    }
 
     private Relauncher() {
     }
@@ -147,10 +156,16 @@ public final class Relauncher {
 
     /** @return null when a relaunch is possible, otherwise why it is not */
     public static String blocker() {
+        Optional<Path> prism = PrismRelaunch.launcher();
+        if (prism.isPresent()) {
+            return PrismRelaunch.instance(FMLPaths.GAMEDIR.get(), prism.get()).isPresent() && isRunnable(executable())
+                    ? null : "could not identify the Prism instance for an automatic restart";
+        }
         Optional<String[]> arguments = currentArguments();
         if (arguments.isEmpty() || arguments.get().length == 0) {
             return "the launcher did not expose the game's command line";
         }
+        if (unusableLaunchArguments(arguments.get())) return "the game must be restarted through its launcher";
         Path java = executable();
         if (!isRunnable(java)) {
             return "java executable not found: " + java;
@@ -195,33 +210,98 @@ public final class Relauncher {
         if (minecraft == null) {
             return Optional.of("no client");
         }
-        if (!isRunnable(java)) {
-            return Optional.of("java executable not found: " + java);
+        if (!RESTARTING.compareAndSet(false, true)) return Optional.of("a restart is already in progress");
+        try {
+            saveOptions(minecraft);
+            return restart(minecraft.getSingleplayerServer(), minecraft.gameDirectory.toPath(),
+                    reason, java, extraJvmArgs, 60, () -> System.exit(0));
+        } finally {
+            RESTARTING.set(false);
         }
-        String blocker = blocker();
-        if (blocker != null) {
-            return Optional.of(blocker);
+    }
+
+    /** Runs launcher discovery, the world-save wait and replacement startup off the client thread. */
+    public static void saveAndRestartAsync(Minecraft minecraft, String reason, RestartAction before,
+                                           Consumer<String> failure, RestartAction onFailure) {
+        if (!RESTARTING.compareAndSet(false, true)) {
+            failure.accept("A restart is already in progress.");
+            return;
         }
-        ModReloader.LOGGER.info("[ModReloader] managed relaunch requested ({})", reason);
-        // 1. Save: the new process must not see a half-written world.
+        saveOptions(minecraft);
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        Path gameDir = minecraft.gameDirectory.toPath();
+        Thread.startVirtualThread(() -> {
+            String error;
+            try {
+                before.run();
+                error = restart(server, gameDir, reason, executable(), List.of(), 120,
+                        () -> minecraft.execute(minecraft::stop)).orElse(null);
+            } catch (IOException | RuntimeException e) {
+                error = e.toString();
+            }
+            if (error == null) return;
+            try {
+                onFailure.run();
+            } catch (IOException e) {
+                ModReloader.LOGGER.warn("[ModReloader] cannot remove failed relaunch bookmark", e);
+            }
+            String message = error;
+            minecraft.execute(() -> {
+                RESTARTING.set(false);
+                failure.accept(message);
+            });
+        });
+    }
+
+    private static void saveOptions(Minecraft minecraft) {
         try {
             minecraft.options.save();
-        } catch (Throwable t) {
+        } catch (RuntimeException t) {
             ModReloader.LOGGER.warn("[ModReloader] cannot save options before relaunch", t);
         }
-        IntegratedServer server = minecraft.getSingleplayerServer();
+    }
+
+    private static Optional<String> restart(IntegratedServer server, Path gameDir, String reason,
+                                            Path java, List<String> extraJvmArgs, int startupTimeout, Runnable exit) {
+        if (!isRunnable(java)) return Optional.of("java executable not found: " + java);
+        Optional<Path> prism = PrismRelaunch.launcher();
+        Optional<PrismRelaunch.Instance> instance = prism.flatMap(path -> PrismRelaunch.instance(gameDir, path));
+        List<String> arguments = List.of();
+        if (prism.isPresent()) {
+            if (instance.isEmpty()) return Optional.of("could not identify the Prism instance for an automatic restart");
+            if (!extraJvmArgs.isEmpty() || !java.equals(executable())) {
+                return Optional.of("select the required Java runtime and JVM flags in Prism, then restart from Prism");
+            }
+        } else {
+            Optional<String[]> sourceArguments = currentArguments();
+            if (sourceArguments.isEmpty() || sourceArguments.get().length == 0) {
+                return Optional.of("the launcher did not expose the game's command line");
+            }
+            if (unusableLaunchArguments(sourceArguments.get())) {
+                return Optional.of("the game must be restarted through its launcher");
+            }
+            arguments = stripRelaunchFlags(sourceArguments.get());
+            if (isWindows() && !RelaunchScripts.windowsCanRepresent(arguments)) {
+                return Optional.of("the command line has characters cmd.exe cannot quote");
+            }
+        }
+        ModReloader.LOGGER.info("[ModReloader] managed relaunch requested ({})", reason);
+        // The new process must not see a half-written world.
         if (server != null) {
             try {
-                server.saveEverything(true, true, true);
+                if (server.isSameThread()) {
+                    server.saveEverything(true, true, true);
+                } else {
+                    server.submit(() -> server.saveEverything(true, true, true)).get(30, TimeUnit.SECONDS);
+                }
                 ModReloader.LOGGER.info("[ModReloader] saved the integrated server before relaunch");
             } catch (Throwable t) {
                 ModReloader.LOGGER.error("[ModReloader] cannot save the world before relaunch", t);
                 return Optional.of("cannot save the world: " + t);
             }
         }
+        if (instance.isPresent()) return restartWithPrism(gameDir, java, instance.get(), exit);
         // 2. Same JVM, same arguments, plus the marker the child waits on.
-        List<String> arguments = stripRelaunchFlags(
-                currentArguments().orElse(new String[0]));
         long pid = ProcessHandle.current().pid();
         // Before the main class: the JVM stops parsing options there, so these
         // must not be appended after it (they would become program arguments).
@@ -229,8 +309,8 @@ public final class Relauncher {
         markers.add("-D" + RELAUNCHED + "=true");
         markers.add("-D" + WAIT_FOR_PID + "=" + pid);
         List<String> childArguments = RelaunchScripts.withJvmFlags(arguments, markers);
-        Path gameDir = minecraft.gameDirectory.toPath();
         try {
+            Files.deleteIfExists(startedMarker(gameDir, pid));
             // Launch the JVM directly: a generated .cmd used to be needed to wait
             // and to detach, but cmd.exe re-encodes the file in the OEM code page,
             // so a game/JBR path with Chinese characters or brackets failed with
@@ -258,12 +338,10 @@ public final class Relauncher {
                     .start();
             ModReloader.LOGGER.info("[ModReloader] replacement JVM spawned: pid={} java={} log={}",
                     child.pid(), java, log);
-            // 3. Prove a replacement JVM is actually running before this one leaves.
-            //    On Windows the child's command line may be unreadable, so it writes
-            //    a marker itself as soon as it boots (Relauncher.signalStarted).
-            //    The marker is written from the child's mod-loading phase; with a
-            //    large mod set that can take well over the old 12 s window.
-            if (!awaitReplacement(gameDir, pid, 60)) {
+            // An alive JVM can still fail before mod loading. Wait for our child to
+            // acknowledge from ClientBootstrap before closing the running instance.
+            if (!awaitReplacement(gameDir, pid, child, startupTimeout)) {
+                child.destroy();
                 return Optional.of("the replacement game did not start" + tail(gameDir));
             }
             ModReloader.LOGGER.info("[ModReloader] replacement game started; exiting this process");
@@ -272,8 +350,49 @@ public final class Relauncher {
             return Optional.of(t.getClass().getSimpleName() + ": " + t.getMessage());
         }
         // 4. Leave. The world is saved; the new process waits for this PID.
-        System.exit(0);
+        exit.run();
         return Optional.empty();
+    }
+
+    private static boolean unusableLaunchArguments(String[] arguments) {
+        // Sodium can replace the observable Windows command line for a graphics-driver workaround.
+        return arguments[0].equals("net.caffeinemc.sodium")
+                || System.getProperty("sun.java.command", "").startsWith("org.prismlauncher.EntryPoint");
+    }
+
+    private static Optional<String> restartWithPrism(Path gameDir, Path java, PrismRelaunch.Instance instance,
+                                                     Runnable exit) {
+        Process worker = null;
+        try {
+            Path work = gameDir.resolve("modreloader/relaunch").toAbsolutePath().normalize();
+            Files.createDirectories(work);
+            Path log = work.resolve("relaunch-" + System.currentTimeMillis() + ".log");
+            Path ready = Files.createTempFile(work, "prism-ready-", ".txt");
+            Path resume = PrismRelaunch.resumeMarker(gameDir).toAbsolutePath().normalize();
+            Files.deleteIfExists(resume);
+            Path javaw = java.resolveSibling("javaw.exe");
+            Path executable = isWindows() && isRunnable(javaw) ? javaw : java;
+            List<String> command = new ArrayList<>(List.of(executable.toString(), "-cp",
+                    PrismRelaunch.installWorker(work).toString(), PrismRestartWorker.class.getName(),
+                    Long.toString(ProcessHandle.current().pid()), ready.toString(), resume.toString()));
+            command.addAll(instance.command());
+            try {
+                worker = new ProcessBuilder(command).directory(gameDir.toFile()).redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
+                if (!awaitMarker(ready, worker, 8)) {
+                    worker.destroy();
+                    return Optional.of("the Prism restart helper did not start" + tail(gameDir));
+                }
+            } finally {
+                Files.deleteIfExists(ready);
+            }
+            ModReloader.LOGGER.info("[ModReloader] Prism will restart this instance after Minecraft closes");
+            exit.run();
+            return Optional.empty();
+        } catch (IOException | RuntimeException e) {
+            if (worker != null) worker.destroy();
+            return Optional.of("could not prepare the Prism restart: " + e.getMessage());
+        }
     }
 
     /**
@@ -481,18 +600,21 @@ public final class Relauncher {
         }
     }
 
-    private static boolean awaitReplacement(Path gameDir, long parentPid, int seconds) {
-        Path marker = startedMarker(gameDir, parentPid);
-        long deadline = System.currentTimeMillis() + seconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
-            if (Files.isRegularFile(marker)) {
-                ModReloader.LOGGER.info("[ModReloader] replacement game started (marker {})", marker);
-                return true;
-            }
-            if (replacementVisible(parentPid)) {
-                ModReloader.LOGGER.info(
-                        "[ModReloader] replacement game started (command line of pid {})", parentPid);
-                return true;
+    private static boolean awaitReplacement(Path gameDir, long parentPid, Process child, int seconds) {
+        return awaitMarker(startedMarker(gameDir, parentPid), child, seconds);
+    }
+
+    private static boolean awaitMarker(Path marker, Process child, int seconds) {
+        String expected = Long.toString(child.pid());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (child.isAlive() && System.nanoTime() < deadline) {
+            try {
+                if (Files.isRegularFile(marker) && expected.equals(Files.readString(marker))) {
+                    ModReloader.LOGGER.info("[ModReloader] replacement game started (marker {})", marker);
+                    return true;
+                }
+            } catch (IOException ignored) {
+                // The child can still be writing the marker.
             }
             try {
                 Thread.sleep(250);
@@ -502,12 +624,5 @@ public final class Relauncher {
             }
         }
         return false;
-    }
-
-    /** Fallback for platforms that do expose other processes' command lines. */
-    private static boolean replacementVisible(long parentPid) {
-        String marker = "-D" + WAIT_FOR_PID + "=" + parentPid;
-        return ProcessHandle.allProcesses().anyMatch(handle -> handle.pid() != parentPid
-                && handle.info().commandLine().orElse("").contains(marker));
     }
 }

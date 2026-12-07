@@ -1,6 +1,7 @@
 package dev.modreloader;
 
 import com.mojang.logging.LogUtils;
+import dev.modreloader.catalog.CatalogSync;
 import dev.modreloader.capability.Capabilities;
 import dev.modreloader.client.ClientBootstrap;
 import dev.modreloader.hotadd.ModNotice;
@@ -21,7 +22,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * NoRestart — runtime hot-add for NeoForge mods, on both sides.
+ * MCM8 — runtime hot-add for NeoForge mods, on both sides.
  *
  * <p>This class and the hot-add engine reference no client types, so a dedicated
  * server can load them. Client-only behavior (UI, toasts, resource packs, key
@@ -49,6 +50,7 @@ public final class ModReloader {
         modBus.addListener(RegistrySync::register);
         // Hot-add notices: always tell connected players what changed and what to do.
         modBus.addListener(ModNotice::register);
+        modBus.addListener(CatalogSync::register);
         if (Platform.isClient()) {
             ClientBootstrap.install();
         } else {
@@ -85,11 +87,10 @@ public final class ModReloader {
 
     public static void logMixinRuntime() {
         if (MixinRuntimeSupport.available()) {
-            LOGGER.info("[ModReloader] {} detected; fei-tier (mixin) hot-add enabled",
+            LOGGER.info("[ModReloader] {} is available",
                     MixinRuntimeSupport.name());
         } else {
-            LOGGER.warn("[ModReloader] {} is not installed: pin-tier hot-add works, fei-tier (mixins) is "
-                            + "blocked. Install it into mods/ (version >= 1.0.2) and restart.",
+            LOGGER.warn("[ModReloader] {} is unavailable in this session",
                     MixinRuntimeSupport.name());
         }
     }

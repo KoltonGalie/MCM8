@@ -2,6 +2,7 @@ package dev.modreloader.client;
 
 import dev.modreloader.ModReloader;
 import dev.modreloader.Platform;
+import dev.modreloader.catalog.CatalogSync;
 import dev.modreloader.command.ReloaderCommands;
 import dev.modreloader.hotadd.LateAccessTransformers;
 import dev.modreloader.hotadd.MixinProbe;
@@ -49,6 +50,7 @@ public final class ClientBootstrap {
         // Relaunched process: wait for the old JVM before writing the instance dir.
         Relauncher.awaitPreviousProcess();
         PlatformHooks.install(new ClientPlatformHooks());
+        CatalogSync.setReceiver(SharedCatalog::receive, SharedCatalog::commit);
         // The integrated server fires RegisterCommandsEvent too, so capture it on
         // a client as well; otherwise a hot-added mod's commands never exist in
         // single-player (they only ever worked on a dedicated server).
@@ -60,6 +62,9 @@ public final class ClientBootstrap {
     }
 
     private static void tick() {
+        CatalogResume.tick(Minecraft.getInstance());
+        CatalogInstall.tick(Minecraft.getInstance());
+        SharedCatalog.tick(Minecraft.getInstance());
         // Opt-in ModernUI adapter: cheap early-return when absent; repairs the live
         // Font field if a reload or font swap dropped it.
         dev.modreloader.hotadd.ModernUIAdapter.ensureFontBackfilled();

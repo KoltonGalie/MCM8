@@ -7,7 +7,15 @@ version = mod_version
 group = mod_group_id
 
 base {
-    archivesName = "${mod_id}-${minecraft_version}"
+    archivesName = "mcm8-${minecraft_version}"
+}
+
+tasks.named('processResources') {
+    def metadata = [mod_name: mod_name, mod_version: mod_version]
+    inputs.properties(metadata)
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(metadata)
+    }
 }
 
 // The distributed jar must carry its license (GPL-3.0-only).
@@ -32,6 +40,10 @@ java {
 }
 
 sourceSets {
+    test {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
     // Dev-only verification harnesses (src/dev/java). They are compiled against
     // the mod but are not part of the production jar: the jar and the release
     // mod file come from the main source set.
@@ -70,10 +82,6 @@ repositories {
 def asmJar = file("${gradle.gradleHomeDir}/lib/asm-9.7.jar")
 
 dependencies {
-    // MixinRuntime (modId `mr`) is optional and reached only through reflection
-    // (hotadd/MixinRuntimeApi), so nothing here compiles against it: the jar is
-    // placed in run/mods for dev and is not needed to build.
-
     // Plain JUnit tests, no game: language-file parity and failure-key coverage.
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 
@@ -594,7 +602,7 @@ def useJbr = { JavaExec task ->
         task.jvmArgs '-XX:+AllowEnhancedClassRedefinition'
     } else {
         task.logger.warn('JBR 21 not found at {}; {} runs on the toolchain JVM and ' +
-                'fei-tier (mixin) hot-add will fail', jbrJava, task.name)
+                'mixin changes that require enhanced redefinition may need a restart', jbrJava, task.name)
     }
 }
 tasks.named('runClient', JavaExec).configure { task ->

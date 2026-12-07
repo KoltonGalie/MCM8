@@ -1,4 +1,82 @@
-# NoRestart
+# MCM8
+
+MCM8 is a NeoForge 1.21.1 fork of [Liu Mei's NoRestart](https://github.com/WanConcubine/Mod-Reloader).
+It adds session-only pause and resume for supported client event listeners,
+with a preview before applying a switch. The existing NoRestart hot-add
+engine and `/modreloader add` remain available.
+
+1. Put the MCM8 JAR in your NeoForge 1.21.1 instance's `mods` folder and remove any older Neo Live Switch or NoRestart JAR from that instance. They share the `modreloader` ID.
+2. Start the game and join a world. In chat, run `/modreloader switch preview <mod-id>`.
+3. If the preview accepts the mod, use `/modreloader switch off <mod-id>` to pause its supported callbacks and `/modreloader switch on <mod-id>` to resume them. Use `/modreloader switch status <mod-id>` to see the session state.
+
+The switch targets callbacks already registered on NeoForge's client game
+event bus. It keeps their original dispatch priority, order, and cancellation
+behavior. It requires a packaged, single-mod JAR declaring `clientSideOnly=true`
+and refuses known startup transforms, registry content, datapacks, bundled
+libraries, native code, and mods that other loaded mods require. Static
+inspection cannot account for work outside the event bus, including background
+threads or new callbacks registered while paused. A restart clears the pause
+state. Live JAR replacement and full unload require a restart.
+
+### Download and install in game
+
+Click the **Browse mods** icon at the top right of the title or pause menu.
+In a world, `/modreloader menu` opens the same dashboard.
+
+- **Browse** searches Modrinth and CurseForge as you type. It displays catalog thumbnails when supported and marks matching local JARs as **Installed** or **Pending restart**.
+- **Installed** lists mod IDs, versions, and live-switch state. **Check switching** validates a mod before its Pause action becomes available. **Check updates** identifies the installed JAR by checksum on Modrinth and reports the latest matching release.
+- **Players** shows the current Minecraft roster, latency, and host-visible rollout readiness. Guests can review pending offers here.
+- **Activity** shows recent operations and the mods waiting for a restart. It also opens the local game log.
+
+The installer downloads, checks, and stages files in the background. It then
+chooses live activation, a world reopen, or a restart prompt. Drop a mod JAR
+onto the dashboard to queue it for review, or open
+**Local JARs** for files already on disk. The commands below remain available.
+
+- `/modreloader browse modrinth <search>` or `/modreloader browse curseforge <search>` shows matching projects in chat. Click **Install** to fill in the command, then submit it.
+- `/modreloader install modrinth <slug-or-project-id>` installs a compatible release and its required catalog dependencies. The CurseForge command uses a numeric project ID and an authorized `CURSEFORGE_API_KEY` in Minecraft's environment. Projects whose authors disallow third-party downloads need to be downloaded through CurseForge.
+- `/modreloader stage <provider> <project>` puts the verified files in `mods/` for the next launch while leaving the current game running.
+- `/modreloader restart` opens the restart prompt when a catalog install is pending.
+
+Live Mixin support is built in. On stock Java, supported private injected methods
+can run in hidden helper classes when their target is already loaded. JetBrains
+Runtime with enhanced class redefinition covers more changes to loaded classes.
+The game log records the specific reason when a catalog install needs a restart.
+
+The installer checks dependency batches before applying them and activates eligible
+JARs in dependency order. When a live install
+adds server data in single-player, it saves and reopens the world. Minecraft's
+backup and experimental-world prompts still apply. Startup libraries such as
+Essential load on the next client launch. Choose **Restart now** to relaunch
+and reopen the local save or **Restart later** to keep playing. Use
+**Restart pending** in the dashboard when ready. Launchers that block relaunch
+require a manual restart. Install refuses to overwrite an existing mod build.
+
+### Coordinate an Essential or LAN session
+
+The host and players need the same MCM8 build. Choose **Install for
+session** while hosting to restart automatically once everyone is ready.
+Use **Stage for session** to leave the timing up to the host. Guests can
+choose **Restart later** and keep playing while their files wait on disk. MCM8
+downloads and verifies the same pinned releases for every player. For an automatic
+restart, players restart first once everyone opts in. The host then restarts and
+returns to the same save.
+When Essential hosting is detected, MCM8 requests Essential's hosting
+dialog after loading the save. Confirm sharing there, then friends can rejoin
+through Essential. The **Players** tab shows readiness and opens pending offers or
+the restart action once a plan is staged.
+
+If the menu flow stalls, use `/modreloader sync share <provider> <project>`,
+`/modreloader sync status`, or `/modreloader sync restart`. Clients whose
+launchers block managed restart can still stage matching files. On CurseForge,
+each client needs its own API access. Shared installs support new mods and their
+dependencies. Existing builds still need to be replaced manually.
+
+Build with JDK 21 using `gradlew.bat build` on Windows or `./gradlew build` on
+other platforms. The JAR is in `build/libs`. This fork retains NoRestart's
+GPL-3.0-only license and uses independently implemented switching code.
+
+## Upstream NoRestart documentation
 
 （仓库名 `Mod-Reloader`、modId `modreloader` 保持不变。）
 
@@ -18,7 +96,7 @@
 - **没测过的模组不代表不能热加载**，只是我们没验证过，稳定性不做保证；建议先在存档副本上试。
 - 加载失败会自动回滚到操作前；涉及注册表/数据提交的操作，会在确认前说明「不可撤销」。
 - 等级说明（嫔 / 妃 / 贵妃 / 皇后）见 [docs/glossary.md](docs/glossary.md)；皇后级（native / 性能核心）目前只能完整重启。
-- 妃级（带 mixin）需要 MixinRuntime (mr)；没装时嫔级照常，妃级会在预检阶段被拦下并提示。
+- 妃级（带 Mixin）使用 NeoForge 正在运行的处理器。
 
 ## 开发状态（摘要）
 
@@ -35,37 +113,11 @@ AT 在 stock JVM 是硬边界，JBR 下只覆盖成员级（类级 `public-f` �
 - **首个 dogfood**：`Ex-Nihilo-Satellitium`（贵妃级内容模组）
 - **理由**：作者自有项目就是 NeoForge 1.21.1；其开发整合包 9 个模组里 6 个是贵妃/皇后级；NeoForge 1.21.1 是 1.21.1 上最大的模组生态；NHMJ 只加不删，卸载/软重启仍是空白。
 
-## 前置：MixinRuntime（只有妃级需要）
+## Mixin 热加载
 
-| 能力 | 需要 MixinRuntime |
-|---|---|
-| 嫔级模组（无 mixin、无注册表） | **不需要** |
-| 妃级模组（有 mixin，含布局变更） | **需要** |
-
-MixinRuntime 的 modId 是 **`mr`**——FML 的报错、日志、`mods/` 列表里出现的都是这个名字，
-所以本项目所有面向用户的文案统一写成 **MixinRuntime (mr)**。
-
-- 版本：`[1.0.2,)`；本仓库验证用 `MixinRuntime-1.0.2-mc1.21.jar`
-- 放置：游戏 `mods/`（dev 环境是 `run/mods/`）
-- 许可证：MIT
-
-它在 [neoforge.mods.toml](src/main/resources/META-INF/neoforge.mods.toml) 里是 **`type = "optional"`**，
-这是刻意的。写成 `required` 时，缺前置会让 FML 在加载阶段直接终止整个启动，并且只打印原始 modId：
-
-```text
-Missing or unsupported mandatory dependencies:
-	Mod ID: 'mr', Requested by: 'modreloader', Expected range: '[1.0.2,)', Actual version: '[MISSING]'
-```
-
-（格式来自 `ModSorter#formatDependencyError`；`[[dependencies]]` 没有显示名字段，改不掉。）
-那种情况下我们的代码一行都不会执行，也就没法用人话告诉用户该装什么。
-
-改成可选之后，缺 MixinRuntime 时：
-
-- 游戏正常启动，**嫔级热加载照常工作**；
-- 主菜单弹一次 toast，日志打一条 warn，**用产品名**说明「妃级需要 MixinRuntime (mr)」；
-- 妃级候选的预检显示「妃级（含 mixin）需要安装 MixinRuntime (mr)」，Load 变灰；
-- 直接 `/modreloader add` 一个妃级模组会失败并按 LIFO 回滚，失败屏给出 `MIXIN_RUNTIME`。
+MCM8 直接使用 NeoForge 正在运行的 Mixin 处理器。标准 Java
+可在已加载的目标类上应用部分 mixin。系统将支持的私有注入方法移入隐藏的
+辅助类。需要进一步修改类结构的模组可能需要增强重定义或客户端重启。
 
 ## A0 已经跑通
 
@@ -91,7 +143,7 @@ Missing or unsupported mandatory dependencies:
 
 ## A1.2 也跑通了（Mixin + 布局变更）
 
-在 JBR + MixinRuntime 下热加 `lanserverproperties`（4 个 mixin，给 `ShareToLanScreen` 加字段/接口），然后进世界打开 Open to LAN：
+早期测试使用 JBR + MixinRuntime 热加 `lanserverproperties`（4 个 mixin，给 `ShareToLanScreen` 加字段/接口），然后进世界打开 Open to LAN：
 
 ```text
 [ModReloader] mixin setup: redefined=[net.minecraft.core.UUIDUtil, net.minecraft.client.gui.components.AbstractWidget], eager=[net.minecraft.client.gui.screens.ShareToLanScreen, net.minecraft.server.players.PlayerList], deferred=[]
@@ -143,21 +195,6 @@ Missing or unsupported mandatory dependencies:
 [AddCmdCheck] RESULT: PASS
 ```
 
-负向回归：缺 MixinRuntime 时 add 一个妃级模组必须被拒且不污染状态：
-
-```bash
-./gradlew runClient \
-  -PverifyAddCommand=/tmp/lanmods/lanserverproperties-1.13.2-neoforge.jar \
-  -PverifyAddCommandModId=lanserverproperties \
-  -PverifyAddCommandExpectFailure=true
-```
-
-```text
-[ModReloader] [lanserverproperties] declares mixins but MixinRuntime (mr) is not installed
-[AddCmdCheck] ModList lanserverproperties: isLoaded=false, container=false
-[AddCmdCheck] RESULT: PASS
-```
-
 世界内 toast 路径（已经在世界里时把 jar 丢进 inbox，必须只 toast、不弹窗）：
 
 ```bash
@@ -175,7 +212,7 @@ Missing or unsupported mandatory dependencies:
 
 断言的是 toast 队列本身（`ToastComponent.visible`/`queued` 里按标题匹配），不是只看日志。
 
-限制：仅 dev client + JBR；MixinRuntime 现在是**可选**依赖、只通过反射调用（缺它时妃级被拦、嫔级照常，**构建**不再需要 `libs/`）；构造后事件监听器无法注销、存档回读未验证，A1.2 仍不算契约完成；只验证了 `lanserverproperties`，不等于通用妃级支持。
+限制：仅 dev client + JBR；构造后事件监听器无法注销、存档回读未验证，A1.2 仍不算契约完成；只验证了 `lanserverproperties`，不等于通用妃级支持。
 
 ## mods 文件夹监听与弹窗（初版）
 
@@ -309,7 +346,7 @@ experiments/
 ## 下一步
 
 - **人工收尾**：游戏内 `/modreloader add` 手动验证；EasyLAN GUI/按键；
-- **A1 产品化**：构造后 listener 回滚 / 存档回读；第二个妃级模组；把 MixinRuntime 从 dev-only 依赖换成可分发实现；
+- **A1 产品化**：构造后 listener 回滚 / 存档回读；第二个妃级模组；
 - **GUI 完善**：世界内 toast 实测、忽略/重试持久化、批量/依赖排序、i18n、自动化 GUI 检查；
 - **分析器校准**：50 个 1.21.1 模组人工标注，输出准确率；
 - **贵妃级软重启 PoC**：以 Ex Nihilo 为 dogfood。

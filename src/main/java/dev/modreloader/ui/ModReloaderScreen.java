@@ -36,6 +36,7 @@ public final class ModReloaderScreen extends Screen {
     private static final int TOP = 44;
 
     private final List<ModsFolderWatcher.Candidate> candidates;
+    private final Screen parent;
     private final List<Button> rowButtons = new ArrayList<>();
     private Button loadButton;
     private Button ignoreButton;
@@ -52,7 +53,12 @@ public final class ModReloaderScreen extends Screen {
      *                  retrying, so the user does not have to find it again
      */
     public ModReloaderScreen(List<ModsFolderWatcher.Candidate> candidates, Path preselect) {
+        this(candidates, preselect, null);
+    }
+
+    public ModReloaderScreen(List<ModsFolderWatcher.Candidate> candidates, Path preselect, Screen parent) {
         super(Component.translatable("modreloader.gui.new_mods.title"));
+        this.parent = parent;
         this.candidates = new ArrayList<>(candidates);
         this.selected = indexOf(preselect);
     }
@@ -296,10 +302,7 @@ public final class ModReloaderScreen extends Screen {
         guiGraphics.drawString(font, Component.translatable(key), 6, 6, color, true);
     }
 
-    /**
-     * MixinRuntime is an explicit prerequisite, not something the runtime installs:
-     * say so before the player clicks Load on a mixin/fei-tier jar.
-     */
+    /** Shows whether this session can access its running Mixin processor. */
     private void renderMixinRuntimeBadge(GuiGraphics guiGraphics) {
         if (MixinRuntimeSupport.available()) {
             return;
@@ -397,7 +400,7 @@ public final class ModReloaderScreen extends Screen {
     @Override
     public void onClose() {
         if (minecraft != null) {
-            minecraft.setScreen(null);
+            minecraft.setScreen(parent);
         }
     }
 }

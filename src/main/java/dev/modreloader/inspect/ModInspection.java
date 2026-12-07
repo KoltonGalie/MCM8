@@ -2,6 +2,7 @@ package dev.modreloader.inspect;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Lightweight, read-only preflight result for a candidate jar.
@@ -74,6 +75,11 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
      *                                    Keep this in sync with the engine's VALIDATE check.
      */
     public boolean canHotLoad(boolean allowRegistryContent, boolean allowLateAccessTransformers) {
+        return canHotLoad(allowRegistryContent, allowLateAccessTransformers, id -> false);
+    }
+
+    public boolean canHotLoad(boolean allowRegistryContent, boolean allowLateAccessTransformers,
+                              Predicate<String> providedByEarlierInstall) {
         if (!ok() || alreadyLoaded || tier == Tier.HUANGHOU) {
             return false;
         }
@@ -84,23 +90,22 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
             return false;
         }
         for (Dependency dependency : dependencies) {
-            if (dependency.required() && !dependency.satisfied()) {
+            if (dependency.required() && !dependency.satisfied()
+                    && !providedByEarlierInstall.test(dependency.modId())) {
                 return false;
             }
         }
         if (tier == Tier.FEI || (tier == Tier.GUIFEI && mixins)) {
-            // JBR is not a gate any more: a mixin that keeps the class layout still
-            // applies on a stock JVM, and a target that is not loaded is transformed
-            // on load. Only a layout change on an already-loaded class needs JBR, and
-            // that is detected per target by MixinSupport while nothing is mutated.
+            // MixinSupport checks each loaded target during preparation. Stock Java
+            // can apply body changes and move supported private methods into helpers.
             return MixinRuntimeSupport.available();
         }
         return true;
     }
 
-    /** Fei-tier mods need MixinRuntime to reopen Mixin's frozen config list. */
+    /** Whether this mod needs live Mixin support that is unavailable. */
     public boolean mixinRuntimeMissing() {
-        return tier == Tier.FEI && !MixinRuntimeSupport.available();
+        return (tier == Tier.FEI || (tier == Tier.GUIFEI && mixins)) && !MixinRuntimeSupport.available();
     }
 
     public String blockReason() {
@@ -122,11 +127,11 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
             }
         }
         if ((tier == Tier.FEI || (tier == Tier.GUIFEI && mixins)) && !JbrSupport.available()) {
-            return "fei-tier without JBR: layout-preserving mixins apply, layout-changing "
-                    + "targets are refused (" + JbrSupport.describe() + ")" + JbrSupport.hint();
+            return "the running JVM supports method body changes and eligible private method additions; "
+                    + "other class changes may need enhanced redefinition" + JbrSupport.hint();
         }
         if (mixinRuntimeMissing()) {
-            return "fei-tier mixins require " + MixinRuntimeSupport.name() + " to be installed";
+            return "fei-tier mixins require " + MixinRuntimeSupport.name() + " to be available";
         }
         return null;
     }

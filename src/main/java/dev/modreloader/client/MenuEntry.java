@@ -2,8 +2,6 @@ package dev.modreloader.client;
 
 import dev.modreloader.ModReloader;
 import dev.modreloader.hotadd.ModernUIAdapter;
-import dev.modreloader.ui.ModReloaderScreen;
-import dev.modreloader.watch.ModsFolderWatcher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -12,7 +10,6 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
-import java.util.List;
 
 /**
  * Persistent entry point for the pending-mods screen.
@@ -54,9 +51,7 @@ public final class MenuEntry {
     }
 
     private static void open() {
-        List<ModsFolderWatcher.Candidate> candidates = ModReloader.WATCHER == null
-                ? List.of()
-                : ModReloader.WATCHER.scanNow();
-        Minecraft.getInstance().setScreen(new ModReloaderScreen(candidates));
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.setScreen(new CatalogScreen(minecraft.screen));
     }
 }

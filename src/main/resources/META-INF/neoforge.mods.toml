@@ -4,11 +4,11 @@ license = "GPL-3.0-only"
 
 [[mods]]
 modId = "modreloader"
-version = "0.1.1"
-displayName = "NoRestart"
+version = "${mod_version}"
+displayName = "${mod_name}"
 description = '''
-Runtime hot-add of NeoForge client mods.
-A0: T2 mods (no mixins). A1.2 (dev/JBR): mixins + layout changes.
+Live mod loading and client listener switching for NeoForge 1.21.1.
+Based on NoRestart.
 '''
 authors = "Liu_Mei"
 
@@ -23,12 +23,5 @@ side = "BOTH"
 modId = "minecraft"
 type = "required"
 versionRange = "[1.21.1,1.22)"
-ordering = "NONE"
-side = "BOTH"
-
-[[dependencies.modreloader]]
-modId = "mr"
-type = "optional"
-versionRange = "[1.0.2,)"
 ordering = "NONE"
 side = "BOTH"

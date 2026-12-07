@@ -31,6 +31,15 @@ import java.util.function.Consumer;
  * {@code stableScans} polls before it is inspected.
  */
 public final class ModsFolderWatcher {
+    private final Set<Path> catalogInstalls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public void trackCatalogInstall(List<Path> paths) {
+        paths.stream().map(path -> path.toAbsolutePath().normalize()).forEach(catalogInstalls::add);
+    }
+
+    public void untrackCatalogInstall(List<Path> paths) {
+        paths.stream().map(path -> path.toAbsolutePath().normalize()).forEach(catalogInstalls::remove);
+    }
     public record Candidate(Path path, long size, long mtime, ModInspection inspection) {
         public String fingerprint() {
             return path.toAbsolutePath().normalize() + ":" + size + ":" + mtime;
@@ -116,6 +125,7 @@ public final class ModsFolderWatcher {
         List<Candidate> candidates = new ArrayList<>();
         for (Path dir : watchDirs()) {
             for (Path jar : jars(dir)) {
+                if (catalogInstalls.contains(jar.toAbsolutePath().normalize())) continue;
                 Fingerprint fingerprint;
                 try {
                     fingerprint = Fingerprint.of(jar);
@@ -201,6 +211,7 @@ public final class ModsFolderWatcher {
         for (Path dir : watchDirs()) {
             for (Path jar : jars(dir)) {
                 present.add(jar);
+                if (catalogInstalls.contains(jar.toAbsolutePath().normalize())) continue;
                 Fingerprint fingerprint;
                 try {
                     fingerprint = Fingerprint.of(jar);
