@@ -3,6 +3,7 @@ package dev.modreloader.server;
 import com.google.gson.Gson;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.*;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -17,10 +18,16 @@ import java.util.*;
 final class WorldTiles {
     record Dimension(String id, int minY, int height, int x, int z) {}
     record Tile(int[] heights, int[] colors) {}
+    private record Overview(int[] heights, int[] colors, int[] signatures) {}
+    record Key(String dimension, int x, int z) {}
+    record Region(String dimension, Path path, int x, int z) {}
+    record Saved(Key key, long modified) {}
     private record Source(Dimension dimension, Path regions) {}
+    private record BiomeColors(int grass, int foliage, int water) {}
     private static final Gson JSON = new Gson();
     private final Map<String, Source> sources;
     private final Map<String, Integer> colors;
+    private final Map<String, BiomeColors> biomes;
     private final Path cache;
 
     WorldTiles(MinecraftServer server, Path cache) {
@@ -44,6 +51,21 @@ final class WorldTiles {
             }
         });
         colors = Map.copyOf(palette);
+        var biomePalette = new HashMap<String, BiomeColors>();
+        server.registryAccess().registryOrThrow(Registries.BIOME).entrySet().forEach(entry -> {
+            var biome = entry.getValue();
+            var climate = biome.getModifiedClimateSettings();
+            var effects = biome.getSpecialEffects();
+            double warmth = Math.clamp(climate.temperature(), 0, 1);
+            double moisture = Math.clamp(climate.downfall(), 0, 1) * warmth;
+            int grass = mix(mix(0x80b497, 0xbfb171, warmth), 0x55a644, moisture);
+            int foliage = mix(mix(0x62a077, 0xb9a65a, warmth), 0x388d48, moisture);
+            // Dedicated servers do not load the client grass and foliage colormap textures.
+            grass = effects.getGrassColorModifier().modifyColor(0, 0, effects.getGrassColorOverride().orElse(grass));
+            biomePalette.put(entry.getKey().location().toString(), new BiomeColors(grass,
+                    effects.getFoliageColorOverride().orElse(foliage), biome.getWaterColor()));
+        });
+        biomes = Map.copyOf(biomePalette);
     }
 
     List<Dimension> dimensions() {
@@ -57,7 +79,7 @@ final class WorldTiles {
         if (!Files.isRegularFile(region)) return null;
         long modified = Files.getLastModifiedTime(region).toMillis();
         String identifier = HexFormat.of().formatHex(dimension.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        Path file = cache.resolve(identifier).resolve("tile-" + x + "-" + z + ".json");
+        Path file = cache.resolve("surface-v3").resolve(identifier).resolve("tile-" + x + "-" + z + ".json");
         if (Files.isRegularFile(file) && Files.getLastModifiedTime(file).toMillis() == modified)
             return Files.readAllBytes(file);
         CompoundTag chunk = read(region, x, z);
@@ -72,7 +94,7 @@ final class WorldTiles {
         var list = chunk.getList("sections", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             var section = list.getCompound(i);
-            sections.put((int) section.getByte("Y"), section.getCompound("block_states"));
+            sections.put((int) section.getByte("Y"), section);
         }
         int[] y = new int[256];
         int[] rgb = new int[256];
@@ -95,13 +117,116 @@ final class WorldTiles {
     }
 
     private int color(CompoundTag section, int index) {
-        var palette = section.getList("palette", Tag.TAG_COMPOUND);
+        var states = section.getCompound("block_states");
+        var palette = states.getList("palette", Tag.TAG_COMPOUND);
         if (palette.isEmpty()) return 0;
         int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(palette.size() - 1));
-        int entry = palette.size() == 1 ? 0 : packed(section.getLongArray("data"), bits, index);
+        int entry = palette.size() == 1 ? 0 : packed(states.getLongArray("data"), bits, index);
         if (entry >= palette.size()) return 0;
         String name = palette.getCompound(entry).getString("Name");
+        int tint = switch (name) {
+            case "minecraft:water", "minecraft:bubble_column" -> 1;
+            case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:fern",
+                    "minecraft:large_fern", "minecraft:potted_fern", "minecraft:sugar_cane" -> 2;
+            case "minecraft:oak_leaves", "minecraft:jungle_leaves", "minecraft:acacia_leaves",
+                    "minecraft:dark_oak_leaves", "minecraft:mangrove_leaves", "minecraft:vine" -> 3;
+            default -> 0;
+        };
+        if (tint != 0) {
+            var container = section.getCompound("biomes");
+            var names = container.getList("palette", Tag.TAG_STRING);
+            if (!names.isEmpty()) {
+                int biomeIndex = (index & 15) / 4 + 4 * (((index >> 4) & 15) / 4) + 16 * ((index >> 8) / 4);
+                int id = names.size() == 1 ? 0 : packed(container.getLongArray("data"),
+                        32 - Integer.numberOfLeadingZeros(names.size() - 1), biomeIndex);
+                var biome = biomes.get(names.getString(id));
+                if (biome != null) return tint == 1 ? biome.water() : tint == 2 ? biome.grass() : biome.foliage();
+            }
+        }
         return colors.getOrDefault(name, 0x747b65);
+    }
+
+    private static int mix(int a, int b, double weight) {
+        int color = 0;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int from = a >> shift & 255, to = b >> shift & 255;
+            color |= (int) Math.round(from + (to - from) * weight) << shift;
+        }
+        return color;
+    }
+
+    List<Region> regions() throws IOException {
+        var result = new ArrayList<Region>();
+        for (var source : sources.values()) {
+            if (!Files.isDirectory(source.regions())) continue;
+            try (var paths = Files.newDirectoryStream(source.regions(), "r.*.*.mca")) {
+                for (var path : paths) {
+                    String[] parts = path.getFileName().toString().split("\\.");
+                    if (parts.length != 4 || !parts[1].matches("-?[0-9]{1,6}") || !parts[2].matches("-?[0-9]{1,6}")) continue;
+                    result.add(new Region(source.dimension().id(), path, Integer.parseInt(parts[1]), Integer.parseInt(parts[2])));
+                }
+            }
+        }
+        return result;
+    }
+
+    static List<Saved> saved(Region region) throws IOException {
+        var result = new ArrayList<Saved>();
+        try (var file = new RandomAccessFile(region.path().toFile(), "r")) {
+            if (file.length() < 8192) return result;
+            int[] addresses = new int[1024];
+            for (int i = 0; i < addresses.length; i++) addresses[i] = file.readInt();
+            for (int i = 0; i < addresses.length; i++) {
+                long modified = Integer.toUnsignedLong(file.readInt()) * 1000;
+                if ((addresses[i] >>> 8) < 2 || (addresses[i] & 255) == 0) continue;
+                result.add(new Saved(new Key(region.dimension(), region.x() * 32 + (i & 31),
+                        region.z() * 32 + (i >> 5)), modified));
+            }
+        }
+        return result;
+    }
+
+    interface TileSource {
+        byte[] read(int x, int z) throws IOException;
+    }
+
+    static byte[] overview(int x, int z, int lod, TileSource source) throws IOException {
+        if (lod == 0) return source.read(x, z);
+        int step = 1 << lod, side = 16 / step;
+        int[] heights = new int[256], colors = new int[256], signatures = new int[256];
+        boolean mapped = false;
+        for (int dz = 0; dz < step; dz++) {
+            for (int dx = 0; dx < step; dx++) {
+                byte[] bytes = source.read(x * step + dx, z * step + dz);
+                if (bytes == null) continue;
+                mapped = true;
+                var tile = JSON.fromJson(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), Tile.class);
+                for (int j = 0; j < side; j++) {
+                    for (int i = 0; i < side; i++) {
+                        int total = 0, red = 0, green = 0, blue = 0, samples = 0, signature = 1;
+                        for (int v = 0; v < step; v++) {
+                            for (int u = 0; u < step; u++) {
+                                int p = (j * step + v) * 16 + i * step + u;
+                                int color = tile.colors()[p];
+                                signature = 31 * (31 * signature + color) + tile.heights()[p];
+                                if (color == 0) continue;
+                                total += tile.heights()[p];
+                                red += color >> 16 & 255;
+                                green += color >> 8 & 255;
+                                blue += color & 255;
+                                samples++;
+                            }
+                        }
+                        if (samples == 0) continue;
+                        int out = (dz * side + j) * 16 + dx * side + i;
+                        heights[out] = Math.round((float) total / samples);
+                        colors[out] = (red / samples << 16) | (green / samples << 8) | blue / samples;
+                        signatures[out] = signature;
+                    }
+                }
+            }
+        }
+        return mapped ? JSON.toJson(new Overview(heights, colors, signatures)).getBytes(java.nio.charset.StandardCharsets.UTF_8) : null;
     }
 
     private static int packed(long[] data, int bits, int index) {

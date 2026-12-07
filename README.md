@@ -5,8 +5,9 @@ It adds session-only pause and resume for supported client event listeners,
 with a preview before applying a switch. The existing NoRestart hot-add
 engine and `/modreloader add` remain available.
 
-Dedicated NeoForge servers can publish a versioned client pack and host an
-angled browser map from saved chunks. Install MCM8 on each client before
+Dedicated NeoForge servers can publish a versioned client pack and host a
+browser map with 2D and Angled views, landmarks, opt-in player locations, and
+private terrain history. Install MCM8 on each client before
 joining a managed server. [Dedicated server setup](docs/guides/dedicated-server.md)
 
 **Only accept server packs from people you trust.** Minecraft mods run

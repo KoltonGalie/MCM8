@@ -1,0 +1,620 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const icons = {spawn:'⚑', base:'⌂', portal:'◈', town:'▦', landmark:'★', player:'👤'};
+const layerNames = {spawn:'World spawn', base:'Bases', portal:'Portals', town:'Towns',
+    landmark:'Landmarks', player:'Players', heads:'Player heads'};
+const layers = new Set(Object.keys(layerNames));
+const date = value => new Date(value).toLocaleString();
+const state = {
+    dimensions:[], dimension:0, x:0, z:0, zoom:4, angled:false, lod:0, pins:[], players:[],
+    following:null, history:false, at:null, compare:null, archive:null, auth:null,
+    terrain:new Map(), reference:new Map(), viewport:null
+};
+let drag, timer, frame, playback, terrainRequest, requestNumber = 0, playersBusy = false;
+const tileCache = new Map();
+
+for (const [id, name] of Object.entries(layerNames)) {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = true;
+    input.onchange = () => {
+        if (input.checked) layers.add(id);
+        else layers.delete(id);
+        if (id !== 'heads') $('pinCard').hidden = true;
+        draw();
+    };
+    const label = document.createElement('label');
+    label.append(input, name);
+    $('layers').append(label);
+}
+
+function project(x, z, elevation = 0) {
+    const dx = x - state.x, dz = z - state.z, scale = state.zoom;
+    return state.angled
+        ? [canvas.clientWidth / 2 + (dx - dz) * scale, canvas.clientHeight / 2 + (dx + dz) * scale * .5 - elevation * scale * .42]
+        : [canvas.clientWidth / 2 + dx * scale, canvas.clientHeight / 2 + dz * scale];
+}
+
+function unproject(x, y) {
+    const dx = (x - canvas.clientWidth / 2) / state.zoom;
+    const dy = (y - canvas.clientHeight / 2) / state.zoom;
+    return state.angled ? [state.x + dx / 2 + dy, state.z - dx / 2 + dy] : [state.x + dx, state.z + dy];
+}
+
+function face(points, color) {
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+}
+
+function shade(rgb, brightness) {
+    const channel = shift => Math.max(0, Math.min(255, Math.round(((rgb >> shift) & 255) * brightness)));
+    return 'rgb(' + channel(16) + ',' + channel(8) + ',' + channel(0) + ')';
+}
+
+function cells(tiles, step) {
+    const result = new Map();
+    for (const tile of tiles.values()) {
+        for (let p = 0; p < 256; p++) {
+            const rgb = tile.colors[p];
+            if (rgb === 0) continue;
+            const x = tile.x * 16 * step + (p & 15) * step;
+            const z = tile.z * 16 * step + (p >> 4) * step;
+            result.set(x + ',' + z, {x,z,y:tile.heights[p],rgb,signature:tile.signatures?.[p]});
+        }
+    }
+    return result;
+}
+
+function draw() {
+    if (frame) return;
+    frame = requestAnimationFrame(drawFrame);
+}
+
+function drawFrame() {
+    frame = null;
+    const ratio = Math.min(2, window.devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight;
+    const width = Math.round(w * ratio), height = Math.round(h * ratio);
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const step = 2 ** state.lod, grid = cells(state.terrain, step);
+    const older = state.history && state.compare !== null ? cells(state.reference, step) : null;
+    const ordered = [...grid.values()];
+    if (state.angled) ordered.sort((a,b) => a.x + a.z - b.x - b.z);
+    const lookup = (x,z) => grid.get(x + ',' + z);
+    const ground = (x,z) => lookup(Math.floor(x / step) * step, Math.floor(z / step) * step)?.y;
+    const base = ground(state.x,state.z) ?? ordered[Math.floor(ordered.length / 2)]?.y ?? 0;
+    const size = step * state.zoom;
+    for (const cell of ordered) {
+        const {x,z,y,rgb} = cell, east = lookup(x + step,z)?.y ?? y, south = lookup(x,z + step)?.y ?? y;
+        const west = lookup(x - step,z)?.y ?? y, north = lookup(x,z - step)?.y ?? y;
+        const light = Math.max(.78, Math.min(1.20, 1 + (west - east + north - south) / (22 * step)));
+        const old = older?.get(x + ',' + z);
+        const highlight = older && !old ? '#65c8ffa8'
+            : old && (old.y !== y || old.rgb !== rgb || old.signature !== cell.signature) ? '#ffbe57ba' : null;
+        const top = y - base;
+        const a = project(x,z,top);
+        if (!state.angled) {
+            ctx.fillStyle = shade(rgb,light);
+            ctx.fillRect(a[0],a[1],size + .2,size + .2);
+            if (highlight) { ctx.fillStyle = highlight; ctx.fillRect(a[0],a[1],size + .2,size + .2); }
+            continue;
+        }
+        const b = project(x + step,z,top), c = project(x + step,z + step,top), d = project(x,z + step,top);
+        if (east < y) face([b,c,project(x + step,z + step,east - base),project(x + step,z,east - base)],shade(rgb,.70 * light));
+        if (south < y) face([d,c,project(x + step,z + step,south - base),project(x,z + step,south - base)],shade(rgb,.83 * light));
+        face([a,b,c,d],shade(rgb,light));
+        if (highlight) face([a,b,c,d],highlight);
+    }
+    if (older) {
+        for (const {x,z,y} of older.values()) {
+            if (grid.has(x + ',' + z)) continue;
+            const before = y - base;
+            face([project(x,z,before),project(x+step,z,before),project(x+step,z+step,before),project(x,z+step,before)],'#aa7dc8ac');
+        }
+    }
+    renderMarkers(ground,base);
+}
+
+function renderMarkers(ground, base) {
+    const overlay = $('markers');
+    const previous = new Map([...overlay.children].map(button => [button.dataset.key,button]));
+    const dimension = state.dimensions[state.dimension]?.id;
+    function marker(item, icon, handler) {
+        const [x,y] = project(item.x,item.z,(ground(item.x,item.z) ?? base) - base + 1);
+        if (x < 0 || x > canvas.clientWidth || y < 0 || y > canvas.clientHeight) return;
+        const key = icon === 'player' ? 'player:'+item.name : 'pin:'+item.id;
+        const button = previous.get(key) || document.createElement('button');
+        previous.delete(key);
+        button.style.left = x + 'px';
+        button.style.top = y + 'px';
+        button.title = item.name;
+        button.setAttribute('aria-label',item.name);
+        const skin = icon === 'player' && layers.has('heads') && item.skin;
+        const name = state.zoom >= 2.4 ? item.name : '';
+        const content = [skin,icon,name].join('/');
+        if (button.dataset.content !== content) {
+            button.dataset.content = content;
+            button.replaceChildren();
+            if (skin) {
+                const head = document.createElement('span');
+                head.className = 'head';
+                head.style.backgroundImage = 'url("' + skin + '")';
+                head.style.backgroundPosition = '-18px -18px';
+                button.append(head);
+            } else button.append(icons[icon] || icons.landmark);
+            if (name) {
+                const label = document.createElement('span');
+                label.className = 'label';
+                label.textContent = name;
+                button.append(label);
+            }
+        }
+        button.onclick = handler;
+        if (!button.isConnected) {
+            button.dataset.key = key;
+            button.className = 'marker';
+            overlay.append(button);
+        }
+    }
+    if (!state.history) {
+        for (const pin of state.pins) {
+            if (pin.dimension === dimension && layers.has(pin.icon)) marker(pin,pin.icon,() => showPin(pin));
+        }
+        if (layers.has('player')) {
+            for (const player of state.players) {
+                if (player.dimension === dimension) marker(player,'player',() => jumpPlayer(player));
+            }
+        }
+    }
+    for (const button of previous.values()) button.remove();
+}
+
+function locationLink(x,z,dimension) {
+    const url = new URL(location.href);
+    url.search = '';
+    url.hash = new URLSearchParams({dimension,x:Math.floor(x),z:Math.floor(z),
+        zoom:+state.zoom.toFixed(2),view:state.angled ? 'angled' : '2d'});
+    return url.href;
+}
+
+function showPin(pin) {
+    $('pinName').textContent = pin.name;
+    $('pinText').textContent = (pin.description ? pin.description + ' · ' : '') + Math.floor(pin.x) + ', ' + Math.floor(pin.z);
+    $('pinUrl').value = locationLink(pin.x,pin.z,pin.dimension);
+    $('pinCard').hidden = false;
+}
+
+function area() {
+    const corners = [[0,0],[canvas.clientWidth,0],[0,canvas.clientHeight],[canvas.clientWidth,canvas.clientHeight]]
+        .map(([x,y]) => unproject(x,y));
+    const xs = corners.map(c => c[0]), zs = corners.map(c => c[1]);
+    let lod = state.zoom < .95 ? 3 : state.zoom < 1.75 ? 2 : state.zoom < 3.4 ? 1 : 0;
+    function bounds() {
+        const span = 16 * 2 ** lod;
+        const cap = Math.floor(29999984 / span);
+        return [Math.max(-cap,Math.floor(Math.min(...xs) / span)-1), Math.max(-cap,Math.floor(Math.min(...zs) / span)-1),
+            Math.min(cap,Math.floor(Math.max(...xs) / span)+1), Math.min(cap,Math.floor(Math.max(...zs) / span)+1)];
+    }
+    let box = bounds();
+    while (lod < 3 && (box[2]-box[0]+1) * (box[3]-box[1]+1) > 105) {
+        lod++;
+        box = bounds();
+    }
+    const [left,top,right,bottom] = box, factor = 2 ** lod;
+    const tiles = [];
+    for (let z = top; z <= bottom; z++) {
+        for (let x = left; x <= right; x++) tiles.push([x,z]);
+    }
+    tiles.sort((a,b) => distance(a) - distance(b));
+    function distance([x,z]) {
+        return Math.abs((x+.5)*16*factor-state.x) + Math.abs((z+.5)*16*factor-state.z);
+    }
+    const chunkBounds = [left*factor,top*factor,(right+1)*factor-1,(bottom+1)*factor-1];
+    return {lod, tiles:tiles.slice(0,169), bounds:chunkBounds};
+}
+
+function refresh() {
+    clearTimeout(timer);
+    timer = setTimeout(() => load().catch(() => {
+        if (!state.history) $('status').value = 'The map is temporarily unavailable.';
+    }),100);
+}
+
+async function fetchJson(path,signal,archive) {
+    const headers = archive && state.auth ? {Authorization:state.auth} : {};
+    const reply = await fetch(path,{signal,headers,cache:'no-store'});
+    if (reply.status === 404) return null;
+    if (!reply.ok) throw new Error('Request returned '+reply.status);
+    return reply.json();
+}
+
+async function readTile(path,x,z,signal,archive) {
+    const cached = tileCache.get(path);
+    if (cached && cached.until > Date.now()) return cached.data;
+    const tile = await fetchJson(path,signal,archive);
+    const data = tile ? {...tile,x,z} : null;
+    if (tileCache.size >= 420) tileCache.delete(tileCache.keys().next().value);
+    tileCache.set(path,{data,until:Date.now()+(archive ? 12000 : 7000)});
+    return data;
+}
+
+async function load() {
+    if (!state.dimensions.length) return;
+    const own = ++requestNumber;
+    const dimension = state.dimension, view = area(), archive = state.history;
+    terrainRequest?.abort();
+    terrainRequest = new AbortController();
+    const signal = terrainRequest.signal;
+    const current = () => own === requestNumber && !signal.aborted && state.history === archive && state.dimension === dimension;
+    if (archive) {
+        let info;
+        try { info = await fetchJson('history/timeline/'+dimension+'/'+view.bounds.join('/'),signal,true); }
+        catch { if (current()) unavailableHistory(); return; }
+        if (!current()) return;
+        if (!info) { unavailableHistory(); return; }
+        applyTimeline(info);
+    }
+    const at = state.at, compare = state.compare, fresh = new Map(), reference = new Map();
+    const {lod,tiles} = view;
+    const viewport = [dimension,lod,archive ? at : 'live',compare].join('/');
+    if (viewport !== state.viewport) {
+        state.lod = lod;
+        state.terrain = new Map();
+        state.reference = new Map();
+        state.viewport = viewport;
+        draw();
+    }
+    let failure = false;
+    for (let i = 0; i < tiles.length; i += 5) {
+        await Promise.all(tiles.slice(i,i+5).map(async ([x,z]) => {
+            const suffix = x+'/'+z;
+            const prefix = archive ? 'history/tile/'+dimension+'/'+lod+'/' : null;
+            const path = archive ? prefix+at+'/'+suffix : lod ? 'overview/'+dimension+'/'+lod+'/'+suffix : 'tile/'+dimension+'/'+suffix;
+            try {
+                const tile = await readTile(path,x,z,signal,archive);
+                if (tile) fresh.set(suffix,tile);
+                if (archive && compare !== null) {
+                    const other = await readTile(prefix+compare+'/'+suffix,x,z,signal,true);
+                    if (other) reference.set(suffix,other);
+                }
+            } catch (error) { if (error.name !== 'AbortError') failure = true; }
+        }));
+        if (!current()) return;
+        if (i < 15 && (fresh.size || reference.size)) {
+            state.terrain = new Map(fresh);
+            state.reference = new Map(reference);
+            draw();
+        }
+    }
+    if (!current()) return;
+    state.terrain = fresh;
+    state.reference = reference;
+    $('status').value = fresh.size
+        ? failure ? 'Some terrain could not be read' : archive && compare !== null && !reference.size ? 'No retained comparison terrain here' : ''
+        : failure ? 'Terrain could not be read' : archive ? 'No retained terrain here at this time' : 'No saved terrain here';
+    $('status').hidden = !$('status').value;
+    draw();
+}
+
+function move(x,z) {
+    state.x = Math.max(-29999984,Math.min(29999984,x));
+    state.z = Math.max(-29999984,Math.min(29999984,z));
+    $('x').value = Math.round(state.x);
+    $('z').value = Math.round(state.z);
+    draw();
+    refresh();
+}
+
+function zoom(amount) {
+    state.zoom = Math.max(.56,Math.min(24,state.zoom*amount));
+    draw();
+    refresh();
+}
+
+function choose(index,x,z) {
+    const dimension = state.dimensions[index];
+    if (!dimension) return;
+    state.dimension = index;
+    $('dimension').value = index;
+    $('pinCard').hidden = true;
+    state.terrain.clear();
+    state.reference.clear();
+    move(x ?? dimension.x,z ?? dimension.z);
+}
+
+function view(angled) {
+    state.angled = angled;
+    $('flat').setAttribute('aria-pressed',!angled);
+    $('angled').setAttribute('aria-pressed',angled);
+    draw();
+    refresh();
+}
+
+function jumpPlayer(player) {
+    const index = state.dimensions.findIndex(d => d.id === player.dimension);
+    if (index !== -1 && index !== state.dimension) choose(index,player.x,player.z);
+    else move(player.x,player.z);
+}
+
+function renderPlayers(positions) {
+    $('playerNotice').dataset.positions = String(positions);
+    $('playerNotice').textContent = positions
+        ? state.players.length ? '' : 'No opted-in players are visible.'
+        : 'Player locations are disabled.';
+    $('players').replaceChildren(...state.players.map(player => {
+        const item = document.createElement('li');
+        item.className = 'row';
+        const jump = document.createElement('button');
+        jump.textContent = player.name;
+        jump.title = player.name + ' · ' + player.dimension;
+        jump.onclick = () => { state.following = null; jumpPlayer(player); renderPlayers(true); };
+        const follow = document.createElement('button');
+        follow.textContent = state.following === player.name ? 'Stop' : 'Follow';
+        follow.setAttribute('aria-label',follow.textContent+' '+player.name);
+        follow.onclick = () => {
+            state.following = state.following === player.name ? null : player.name;
+            if (state.following) jumpPlayer(player);
+            renderPlayers(true);
+        };
+        item.append(jump,follow);
+        return item;
+    }));
+}
+
+async function updatePlayers() {
+    if (playersBusy || document.hidden) return;
+    playersBusy = true;
+    try {
+        const signal = AbortSignal.timeout(2500);
+        const [count,players] = await Promise.all([fetchJson('online',signal,false),fetchJson('players',signal,false)]);
+        $('online').value = count ? count.online+' online' : '';
+        const next = state.history ? [] : players || [];
+        const changed = JSON.stringify(next) !== JSON.stringify(state.players);
+        state.players = next;
+        const followed = state.players.find(p => p.name === state.following);
+        if (!followed) state.following = null;
+        else if (Math.abs(followed.x-state.x) > .4 || Math.abs(followed.z-state.z) > .4
+            || followed.dimension !== state.dimensions[state.dimension]?.id) jumpPlayer(followed);
+        if (changed || $('playerNotice').dataset.positions !== String(Boolean(count?.positions))) {
+            renderPlayers(Boolean(count?.positions));
+            draw();
+        }
+    } catch {
+        state.players = [];
+        renderPlayers(false);
+        draw();
+    } finally { playersBusy = false; }
+}
+
+function historyMode(enabled) {
+    stopPlaying();
+    terrainRequest?.abort();
+    $('pinCard').hidden = true;
+    state.history = enabled;
+    state.following = null;
+    state.players = [];
+    state.terrain.clear();
+    state.reference.clear();
+    $('live').setAttribute('aria-pressed',!enabled);
+    $('history').setAttribute('aria-pressed',enabled);
+    $('archive').hidden = !enabled;
+    $('livePanel').hidden = enabled;
+    if (enabled) {
+        $('historyState').textContent = 'Loading history…';
+        $('historyControls').hidden = true;
+    } else {
+        state.compare = null;
+        $('compare').checked = false;
+        $('compareTools').hidden = true;
+        updatePlayers();
+    }
+    draw();
+    refresh();
+}
+
+function unavailableHistory() {
+    stopPlaying();
+    state.terrain.clear();
+    state.reference.clear();
+    tileCache.clear();
+    $('historyLogin').hidden = false;
+    $('historyLogout').hidden = !state.auth;
+    $('historyControls').hidden = true;
+    $('historyState').textContent = 'History is private, disabled, or unavailable.';
+    $('status').hidden = true;
+    draw();
+}
+
+function dateInput(value) {
+    const time = new Date(value);
+    return new Date(value-time.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
+
+function seek(at) {
+    if (!state.archive) return;
+    state.at = Math.min(state.archive.latest,Math.max(state.archive.started,at));
+    $('seek').value = state.at;
+    $('clock').textContent = date(state.at);
+    refresh();
+}
+
+function applyTimeline(info) {
+    state.archive = info;
+    $('historyState').textContent = !info.baselineComplete ? 'The first terrain scan is still running.'
+        : state.at !== null && state.at < info.availableFrom ? 'This period has no retained data.' : '';
+    $('historyLogin').hidden = true;
+    $('historyLogout').hidden = !state.auth;
+    $('historyControls').hidden = false;
+    $('recorded').textContent = 'Recording began '+date(info.started) + '. Earliest retained activity '+date(info.availableFrom)+'.';
+    const range = $('seek');
+    range.min = info.started;
+    range.max = info.latest;
+    if (state.at === null) state.at = info.latest;
+    range.value = state.at;
+    $('clock').textContent = date(state.at);
+    $('changes').replaceChildren(...info.changes.slice(-50).reverse().map(change => {
+        const parts = [];
+        if (change.baseline) parts.push(change.baseline+' baseline');
+        if (change.explored) parts.push(change.explored+' newly mapped');
+        if (change.changed) parts.push(change.changed+' changed');
+        return eventButton(change.at,parts.join(' · '));
+    }));
+    if (!info.changes.length) $('changes').append(listText('No recorded terrain changes in this view.'));
+    $('landmarkChanges').replaceChildren(...info.landmarks.slice(-50).reverse().map(({at,event}) => {
+        const pin = event.after || event.before;
+        const label = event.before && event.after && event.before.name !== event.after.name
+            ? event.before.name+' → '+event.after.name : pin.name;
+        return eventButton(at,event.action+' '+label);
+    }));
+    if (!info.landmarks.length) $('landmarkChanges').append(listText('No landmark changes in this view.'));
+    $('next').disabled = nextEvent() === undefined;
+}
+
+function listText(text) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+}
+
+function eventButton(at,label) {
+    const row = document.createElement('li'), button = document.createElement('button');
+    button.textContent = label;
+    button.title = date(at);
+    button.onclick = () => { stopPlaying(); seek(at); };
+    const stamp = document.createElement('div');
+    stamp.textContent = date(at);
+    row.append(button,stamp);
+    return row;
+}
+
+function nextEvent() {
+    if (!state.archive) return undefined;
+    const times = [...state.archive.changes,...state.archive.landmarks].map(event => event.at).sort((a,b) => a-b);
+    return times.find(at => at > state.at);
+}
+
+function stopPlaying() {
+    clearInterval(playback);
+    playback = null;
+    $('play').textContent = 'Play';
+    $('play').setAttribute('aria-pressed',false);
+}
+
+function startPlaying() {
+    stopPlaying();
+    if (!state.archive) return;
+    if (nextEvent() === undefined) {
+        const first = [...state.archive.changes,...state.archive.landmarks].reduce((min,event) => Math.min(min,event.at),Infinity);
+        if (!Number.isFinite(first)) return;
+        seek(first);
+    }
+    $('play').textContent = 'Pause';
+    $('play').setAttribute('aria-pressed',true);
+    playback = setInterval(() => {
+        const at = nextEvent();
+        if (at === undefined) stopPlaying();
+        else seek(at);
+    },2000 / +$('speed').value);
+}
+
+$('dimension').onchange = () => { state.following = null; choose(+$('dimension').value); };
+$('locate').onsubmit = event => {
+    event.preventDefault();
+    state.following = null;
+    move(+$('x').value,+$('z').value);
+};
+$('flat').onclick = () => view(false);
+$('angled').onclick = () => view(true);
+$('plus').onclick = () => zoom(1.25);
+$('minus').onclick = () => zoom(.8);
+$('closePin').onclick = () => $('pinCard').hidden = true;
+$('copyPin').onclick = async () => {
+    $('pinUrl').select();
+    try { await navigator.clipboard.writeText($('pinUrl').value); }
+    catch { document.execCommand('copy'); }
+};
+$('history').onclick = () => historyMode(true);
+$('live').onclick = () => historyMode(false);
+$('seek').oninput = () => { stopPlaying(); seek(+$('seek').value); };
+$('next').onclick = () => { const at = nextEvent(); if (at !== undefined) seek(at); };
+$('play').onclick = () => playback ? stopPlaying() : startPlaying();
+$('speed').onchange = () => { if (playback) startPlaying(); };
+$('compare').onchange = () => {
+    $('compareTools').hidden = !$('compare').checked;
+    const change = state.archive?.changes.filter(entry => entry.from <= state.at && (entry.explored || entry.changed)).at(-1);
+    const prior = change ? Math.max(state.archive.availableFrom,change.from - 1) : state.archive.availableFrom;
+    state.compare = $('compare').checked ? prior : null;
+    if (state.compare !== null) $('compareAt').value = dateInput(state.compare);
+    refresh();
+};
+$('compareAt').onchange = () => {
+    const at = new Date($('compareAt').value).getTime();
+    if (Number.isFinite(at)) { state.compare = at; refresh(); }
+};
+$('compareHere').onclick = () => { state.compare = state.at; $('compareAt').value = dateInput(state.at); refresh(); };
+$('historyLogin').onclick = () => $('historyDialog').showModal();
+$('historyLogout').onclick = () => { state.auth = null; unavailableHistory(); refresh(); };
+$('cancelUnlock').onclick = () => $('historyDialog').close();
+$('unlock').onsubmit = event => {
+    event.preventDefault();
+    const token = new TextEncoder().encode('historian:'+$('historyPassword').value);
+    state.auth = 'Basic '+btoa(String.fromCharCode(...token));
+    $('historyPassword').value = '';
+    $('historyDialog').close();
+    refresh();
+};
+canvas.addEventListener('wheel',event => { event.preventDefault(); zoom(event.deltaY < 0 ? 1.18 : .85); },{passive:false});
+canvas.onpointerdown = event => {
+    canvas.setPointerCapture(event.pointerId);
+    drag = {x:event.clientX,y:event.clientY,cx:state.x,cz:state.z};
+    state.following = null;
+};
+canvas.onpointermove = event => {
+    if (!drag) return;
+    const h = (event.clientX-drag.x)/state.zoom, v = (event.clientY-drag.y)/state.zoom;
+    if (state.angled) move(drag.cx-h/2-v,drag.cz+h/2-v);
+    else move(drag.cx-h,drag.cz-v);
+};
+canvas.onpointerup = canvas.onpointercancel = () => { drag = null; refresh(); };
+window.addEventListener('resize',() => { draw(); refresh(); });
+document.addEventListener('visibilitychange',() => {
+    state.players = [];
+    renderPlayers(false);
+    draw();
+    if (!document.hidden) { updatePlayers(); refresh(); }
+});
+
+async function metadata() {
+    try { state.pins = await fetchJson('landmarks',AbortSignal.timeout(3000),false) || []; draw(); }
+    catch { /* Keep the last landmarks during a network interruption. */ }
+}
+
+async function boot() {
+    state.dimensions = await fetchJson('dimensions',AbortSignal.timeout(6000),false);
+    for (const [index, dimension] of state.dimensions.entries()) $('dimension').add(new Option(dimension.id,index));
+    const link = new URLSearchParams(location.hash ? location.hash.slice(1) : location.search);
+    const dimension = Math.max(0,state.dimensions.findIndex(d => d.id === link.get('dimension')));
+    const linked = key => link.has(key) && Number.isFinite(+link.get(key)) ? +link.get(key) : undefined;
+    if (linked('zoom') !== undefined) state.zoom = Math.max(.56,Math.min(24,linked('zoom')));
+    view(link.get('view') === 'angled');
+    choose(dimension,linked('x'),linked('z'));
+    metadata();
+    updatePlayers();
+    setInterval(updatePlayers,1000);
+    setInterval(() => {
+        if (!document.hidden && !drag && !playback) { if (!state.history) metadata(); refresh(); }
+    },12000);
+}
+
+boot().catch(() => { $('status').value = 'Map unavailable'; });

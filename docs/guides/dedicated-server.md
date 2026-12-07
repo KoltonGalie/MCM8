@@ -7,9 +7,10 @@ bind=127.0.0.1
 port=8787
 map.access=password
 map.players=false
+map.history.access=private
 ```
 
-Use `map.access=off` for pack sync only, `public` to share the map, or `password` to enable the `viewer` account. For password mode, set the server process environment variable `MCM8_MAP_PASSWORD`. Use a long unique password. Player positions are disabled unless explicitly enabled.
+Use `map.access=off` for pack sync only, `public` to share the map, or `password` to enable the `viewer` account. For password mode, set the server process environment variable `MCM8_MAP_PASSWORD`. Use a long unique password. The online count is available to map viewers independently of the player location setting.
 
 ## HTTPS routes
 
@@ -55,6 +56,43 @@ MCM8 checks the manifest before opening the Minecraft connection so missing regi
 
 ## Terrain map
 
-The canvas uses an angled projection inspired by [Diorama](https://github.com/SunkenInTime/diorama). MCM8 uses its own web renderer and reads world regions already stored on disk. It does not generate chunks for viewers. Terrain appears once Minecraft saves the chunks. The terrain is derived from surface heights and block map colors. The browser exposes all loaded dimensions and user-specified coordinates. Cached tiles live under `modreloader/map-cache/` and are refreshed when their region changes. Leave player locations disabled unless your community wants them shared.
+The 2D and Angled views share world coordinates, dimension, zoom, and layer settings. The Angled projection is inspired by [Diorama](https://github.com/SunkenInTime/diorama). MCM8 renders saved surface heights and block colors, with headless biome tinting for grass, foliage, and water and lower-detail overview tiles at wider zooms. The viewer never generates chunks. Terrain becomes available after Minecraft saves it. The Nether shows its saved top surface, which usually includes the bedrock roof.
+
+The existing `/map/dimensions`, `/map/players`, and `/map/tile/{dimension-index}/{chunk-x}/{chunk-z}` GET routes remain available. The new viewer also uses `/map/online`, `/map/landmarks`, `/map/overview/…`, and `/map/history/…`. Proxy the whole `/map/` prefix, including the viewer script. Keep the listener on loopback and forward HTTPS requests, including the Authorization header. Keep proxy caching disabled for these routes.
+
+### Landmarks and player labels
+
+World spawn is automatic. A level-2 Minecraft operator can change landmarks with commands. Run `add` and `move` at the intended location. Console automation can use Minecraft's `execute in … positioned … run` prefix.
+
+```text
+/mcm8map landmark add workshop base Workshop
+/mcm8map landmark describe workshop Main building and storage
+/mcm8map landmark rename workshop Community workshop
+/mcm8map landmark icon workshop town
+/mcm8map landmark move workshop
+/mcm8map landmark clear-description workshop
+/mcm8map landmark remove workshop
+```
+
+Icons and toggleable layers are `base`, `portal`, `town`, and `landmark`, with a separate world spawn layer. Open a pin to copy a link that includes its dimension and coordinates. At low zoom the map hides labels and keeps the icons.
+
+Set `map.players=true` to enable player locations. Each player must still run `/mcm8map visibility on` to appear. `/mcm8map visibility off` suppresses their position immediately in the HTTP feed, and the browser clears it on its next poll. Disconnecting removes the marker as well. When a visible player changes dimension, Follow switches to their new dimension. If their Minecraft profile supplies a skin, the player-head layer uses the official Minecraft texture host. Players' movement stays out of the archive.
+
+### Terrain history and sharing
+
+Switch to **History** to scrub saved snapshots, play grouped changes at different speeds, or jump to the next event within the current view. Use **Compare snapshots** to highlight differences in either map style. Terrain entries distinguish the initial baseline, newly mapped tiles, and changes to previously mapped tiles. Landmark changes appear in their own list. File timestamps reflect when MCM8 observed the saved terrain. They cannot reliably identify who placed or broke a block.
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `map.history.record` | `true` | Scan saved chunks and record revisions in the background. Turning this off leaves the on-disk archive in place and disables its endpoints. |
+| `map.history.access` | `private` | Require the `historian` password for all history endpoints. Use `public` to share history with the map's permitted viewers or `off` to disable archive access while allowing recording. |
+| `map.history.retentionDays` | `30` | Allow viewing within the retained time window. Keep one older checkpoint per tile if needed to reconstruct the first retained snapshot. |
+| `map.history.maxMiB` | `256` | Cap compressed terrain revisions and landmark events. The oldest entries, including checkpoints when necessary, are removed when the cap is reached. |
+| `map.history.windowSeconds` | `300` | Group terrain revisions in the current view into time windows. |
+| `map.history.chunksPerSlice` | `24` | Limit recorder work per background pass, with a pause between passes. |
+
+Set the dedicated server environment variable `MCM8_MAP_HISTORY_PASSWORD` to enable private archive viewing. Without it, private history endpoints return HTTP 404 to every viewer. The viewer's normal map password grants access to the live map only. Review production sharing before switching to `public`.
+
+The map stores its cache, landmarks, visibility preferences, and history under `<world>/mcm8-map/`. Include this directory when backing up the world. The history size cap covers compressed archive files. The regenerable live cache is separate. A new map shows recording progress as it scans the saved regions. The recorder sees the most recent saved state at scan time, so edits made and reverted between saves or scans can be absent. Time or space limits can leave gaps. The viewer shows when a period or area has no retained data.
 
 See the [Linux admin panel prompt](admin-panel-prompt.md) for building a separate operations UI around the mod.

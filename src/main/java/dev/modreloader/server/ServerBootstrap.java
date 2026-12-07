@@ -33,6 +33,12 @@ public final class ServerBootstrap {
         PlatformHooks.install(new ServerPlatformHooks());
         NeoForge.EVENT_BUS.addListener(ReloaderCommands::registerServer);
         NeoForge.EVENT_BUS.addListener(PackAdmin::register);
+        NeoForge.EVENT_BUS.addListener(MapCommands::register);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class,
+                event -> {
+                    var map = ServerWeb.map();
+                    if (map != null) map.logout(event.getEntity().getUUID());
+                });
         ServerCommands.install();
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> onServerStarted());
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> ServerWeb.start(event.getServer()));

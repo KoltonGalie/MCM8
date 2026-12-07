@@ -2782,3 +2782,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Added per-server managed files and rollback journals for mods and configs. Verified revision updates, unrelated AppleSkin retention, and failure recovery.
 - Added the loopback web service and its angled browser map for saved chunks. Verified a tile update from a saved block change, a Nether view, persistence after restart, and password-protected access.
 - Published operator instructions, trust guidance, and a Linux admin panel handoff prompt.
+
+## 2026-12-07 — Map views, landmarks, and history
+
+- Added shared 2D and Angled controls, automatic spawn, operator-managed landmark layers, and copyable location links.
+- Separated online counts from player locations. Verified opt-in, dimension changes, opt-out, and logout with a connected NeoForge client.
+- Added biome colors for headless rendering and lower-detail tiles. Captured saved terrain revisions and landmark events on a bounded background worker.
+- Verified terrain and landmark history after staging restart, time-based pruning, private HTTP access, and browser comparison in both map styles.

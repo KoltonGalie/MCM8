@@ -5,6 +5,21 @@
 
 ## MCM8 fork
 
+### World map 0.3.0
+
+The dedicated server map provides 2D and Angled views, operator-managed
+landmarks, independent online counts, opt-in locations, overview tiles, and a
+private-by-default archive. The archive stores changed saved surfaces and
+separate landmark events without player attribution.
+
+Staging on Ubuntu under WSL 2 verified a known terrain edit, new terrain,
+a renamed landmark, player opt-in and opt-out, dimension transitions,
+logout, restart persistence, age-based pruning, and disabled history
+endpoints. Chromium verified shared projection controls, the landmark
+location link, timeline playback, and snapshot comparison. The Gradle build
+passed 154 tests. Live server deployment and Discord integration were not part
+of the staging run.
+
 ### Dedicated-server pack sync and web map
 
 MCM8 0.2.0 adds HTTPS preflight, approval, checksum-verified pack and config

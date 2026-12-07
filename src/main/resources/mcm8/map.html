@@ -1,98 +1,115 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCM8 World Map</title>
 <style>
-:root{color-scheme:dark;font:15px system-ui;background:#111a20;color:#e0ece9}
-*{box-sizing:border-box} body{margin:0} header{position:absolute;z-index:1;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px;background:#18282ef5;width:100%;box-shadow:0 2px 16px #0008}
-button,select,input{font:inherit;border:1px solid #50666b;border-radius:5px;background:#20383c;color:inherit;padding:6px}input{width:88px} canvas{width:100vw;height:100vh;display:block;touch-action:none;cursor:grab} canvas:active{cursor:grabbing} output{color:#adc6c0}
+:root{color-scheme:dark;font:14px system-ui;background:#111b21;color:#e7f0ee;--panel:#18282e;--edge:#3a5054;--muted:#a6beb9;--accent:#a7ead3}
+*{box-sizing:border-box}
+body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;overflow:hidden}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--edge);z-index:2}
+strong{font-size:16px} label{color:var(--muted)}
+button,input,select,summary{font:inherit}
+button,input,select{color:inherit;background:#20353a;border:1px solid var(--edge);border-radius:6px;padding:6px 9px}
+button,select,summary{cursor:pointer}
+button:hover,button[aria-pressed="true"]{border-color:var(--accent);background:#294940}
+button:disabled{opacity:.45;cursor:default}
+fieldset{min-width:0;border:0;padding:0;margin:0}
+fieldset button+button{margin-left:2px}
+input[type=number]{width:79px}
+input[type=range]{padding:0;accent-color:var(--accent);width:100%}
+input[type=checkbox]{accent-color:var(--accent)}
+#online{margin-left:auto;color:var(--accent);white-space:nowrap}
+main{min-height:0;display:grid;grid-template-columns:230px minmax(0,1fr)}
+aside{overflow:auto;background:var(--panel);border-right:1px solid var(--edge);padding:12px}
+details{margin-bottom:16px}summary{font-weight:650;margin-bottom:8px}
+.layers{display:grid;gap:5px}.layers label{display:flex;align-items:center;gap:5px}
+#players,#changes,#landmarkChanges{list-style:none;margin:6px 0;padding:0;display:grid;gap:5px}
+.row{display:flex;align-items:center;gap:6px;justify-content:space-between}
+.row button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map{position:relative;min-height:0;isolation:isolate;background:radial-gradient(ellipse at center,#203037,#152127)}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#markers{pointer-events:none;position:absolute;inset:0;overflow:hidden}
+.marker{position:absolute;transform:translate(-50%,-75%);padding:3px 5px;white-space:nowrap;pointer-events:auto;background:#172427e8;border-color:#7aac9f;box-shadow:0 1px 4px #0009}
+.marker .label{margin-left:4px}.marker .head{width:18px;height:18px;display:inline-block;vertical-align:middle;margin-right:3px;image-rendering:pixelated;background-repeat:no-repeat;background-size:144px}
+#zoom{position:absolute;top:12px;right:12px;display:flex;gap:4px}
+#status{position:absolute;left:12px;bottom:12px;border-radius:6px;padding:6px 8px;color:var(--muted);background:#18282eee;pointer-events:none}
+#pinCard{position:absolute;left:12px;top:12px;max-width:min(260px,75%);background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:10px;box-shadow:0 4px 14px #0007;overflow-wrap:anywhere}
+#pinCard input{width:100%;margin:7px 0}
+#archive{padding-top:4px}
+#archive p{margin:8px 0;color:var(--muted)}
+#archive .row{justify-content:flex-start;flex-wrap:wrap}
+#compareAt,#historyPassword{width:100%;margin:6px 0}
+dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border-radius:8px;max-width:350px}
+#clock,#seek{display:block;margin:8px 0}
+#changeLegend{color:#ffcf87}
+[hidden]{display:none!important}
+@media(max-width:720px){
+  header{gap:7px;padding:7px}
+  strong{display:none}
+  main{grid-template-columns:min(35vw,175px) minmax(0,1fr)}
+  aside{padding:8px}
+  #online{margin-left:0}
+  #status{max-width:92%;font-size:12px}
+}
 </style>
-<header><strong>World map</strong><label>Dimension <select id="dimension" aria-label="Dimension"></select></label>
-<form id="locate"><input id="x" type="number" aria-label="Block X" required><input id="z" type="number" aria-label="Block Z" required><button>Go</button></form>
-<button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><output id="status" aria-live="polite"></output></header>
-<canvas aria-label="Angled terrain map"></canvas>
-<script>
-const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
-const select=document.querySelector('#dimension'),status=document.querySelector('#status');
-const xInput=document.querySelector('#x'),zInput=document.querySelector('#z');
-let dimensions=[],centerX=0,centerZ=0,scale=6,tiles=new Map(),players=[],stamp=0,request,timer,drag;
-function project(x,z,y=0){
-  return [canvas.clientWidth/2+(x-centerX-z+centerZ)*scale,canvas.clientHeight/2+(x-centerX+z-centerZ)*scale*.48-y*scale*.45];
-}
-function face(points,color){
-  ctx.beginPath();ctx.moveTo(...points[0]);for(const point of points.slice(1))ctx.lineTo(...point);
-  ctx.closePath();ctx.fillStyle=color;ctx.fill();
-}
-function shade(rgb,n){return 'rgb('+[16,8,0].map(bits=>Math.round(((rgb>>bits)&255)*n)).join(',')+')'}
-function draw(){
-  const ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
-  if(canvas.width!==w*ratio||canvas.height!==h*ratio){canvas.width=w*ratio;canvas.height=h*ratio}
-  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
-  const cells=new Map(),ordered=[];
-  for(const [key,data] of tiles){
-    if(!data)continue;
-    const [cx,cz]=key.split(',').map(Number);
-    data.colors.forEach((rgb,p)=>{if(!rgb)return;const x=cx*16+(p&15),z=cz*16+(p>>4);
-      const cell={x,z,y:data.heights[p],rgb};cells.set(x+','+z,cell);ordered.push(cell)});
-  }
-  ordered.sort((a,b)=>a.x+a.z-b.x-b.z);
-  const base=cells.get(Math.round(centerX)+','+Math.round(centerZ))?.y??ordered[Math.floor(ordered.length/2)]?.y??0;
-  for(const {x,z,y,rgb} of ordered){
-    const top=y-base,a=project(x,z,top), b=project(x+1,z,top),c=project(x+1,z+1,top),d=project(x,z+1,top);
-    if(cells.get(x+1+','+z)?.y<y)face([b,c,project(x+1,z+1,cells.get(x+1+','+z).y-base),project(x+1,z,cells.get(x+1+','+z).y-base)],shade(rgb,.7));
-    if(cells.get(x+','+(z+1))?.y<y)face([d,c,project(x+1,z+1,cells.get(x+','+(z+1)).y-base),project(x,z+1,cells.get(x+','+(z+1)).y-base)],shade(rgb,.83));
-    face([a,b,c,d],shade(rgb,1));
-  }
-  for(const p of players){
-    if(p.dimension!==dimensions[+select.value]?.id)continue;
-    const y=cells.get(Math.floor(p.x)+','+Math.floor(p.z))?.y;if(y===undefined)continue;
-    const [x,z]=project(p.x,p.z,y-base+2);ctx.fillStyle='#fbd387';ctx.font='13px system-ui';ctx.fillText(p.name,x,z);
-  }
-}
-function refresh(){
-  clearTimeout(timer);timer=setTimeout(load,120);
-}
-async function load(){
-  if(!dimensions.length)return;
-  const own=++stamp;request?.abort();request=new AbortController();
-  const opts={signal:request.signal};
-  const cx=Math.floor(centerX/16),cz=Math.floor(centerZ/16), ids=[];
-  const radius=scale<4?3:2;
-  for(let i=-radius;i<=radius;i++)for(let j=-radius;j<=radius;j++)ids.push([cx+i,cz+j]);
-  const next=new Map();let failed=false;
-  for(let i=0;i<ids.length;i+=6){
-    await Promise.all(ids.slice(i,i+6).map(async ([x,z])=>{
-      try {const response=await fetch('tile/'+select.value+'/'+x+'/'+z,opts);
-       if(response.ok)next.set(x+','+z,await response.json());
-       else if(response.status!==404)failed=true;
-      }catch(e){if(e.name!=='AbortError')failed=true}
-    }));
-    if(own!==stamp)return;
-  }
-  try{const response=await fetch('players',opts);players=response.ok?await response.json():[];}catch{players=[]}
-  if(own!==stamp)return;
-  tiles=next;status.value=tiles.size?(failed?'Some chunks could not be read':''):failed?'Map unavailable':'No saved terrain here';draw();
-}
-function move(x,z){centerX=Math.max(-29999984,Math.min(29999984,x));centerZ=Math.max(-29999984,Math.min(29999984,z));xInput.value=Math.round(centerX);zInput.value=Math.round(centerZ);draw();refresh()}
-function zoom(mult){scale=Math.max(2,Math.min(24,scale*mult));draw();refresh()}
-function choose(){const d=dimensions[+select.value];if(!d)return;tiles.clear();move(d.x,d.z)}
-select.onchange=choose;
-document.querySelector('#locate').onsubmit=e=>{e.preventDefault();move(+xInput.value,+zInput.value)};
-document.querySelector('#minus').onclick=()=>zoom(.8);
-document.querySelector('#plus').onclick=()=>zoom(1.25);
-canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.18:.85)},{passive:false});
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,z:e.clientY,cx:centerX,cz:centerZ}};
-canvas.onpointermove=e=>{if(!drag)return;
-  const horiz=(e.clientX-drag.x)/scale,vert=(e.clientY-drag.z)/(.48*scale);
-  move(drag.cx-(horiz+vert)/2,drag.cz+(horiz-vert)/2);
-};
-canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;refresh()};
-window.addEventListener('resize',draw);
-fetch('dimensions').then(r=>r.json()).then(values=>{
-  dimensions=values;
-  values.forEach((d,i)=>select.add(new Option(d.id,i)));
-  choose();setInterval(()=>{if(!document.hidden&&!drag)refresh()},12000);
-}).catch(()=>status.value='Map unavailable');
-</script>
+<script src="viewer.js" defer></script>
+</head>
+<body>
+<header>
+  <strong>MCM8 World Map</strong>
+  <label>Dimension <select id="dimension" aria-label="Dimension"></select></label>
+  <fieldset aria-label="Map view"><button id="flat" aria-pressed="true">2D</button><button id="angled" aria-pressed="false">Angled</button></fieldset>
+  <fieldset aria-label="Map mode"><button id="live" aria-pressed="true">Live</button><button id="history" aria-pressed="false">History</button></fieldset>
+  <form id="locate"><input id="x" type="number" aria-label="Block X" required><input id="z" type="number" aria-label="Block Z" required><button>Go</button></form>
+  <output id="online" aria-label="Online player count"></output>
+</header>
+<main>
+  <aside>
+    <div id="livePanel">
+      <details open><summary>Layers</summary><div class="layers" id="layers"></div></details>
+      <details open><summary>Visible players</summary><p id="playerNotice"></p><ul id="players"></ul></details>
+    </div>
+    <section id="archive" hidden>
+      <div class="row"><button id="historyLogin" hidden>Unlock history</button><button id="historyLogout" hidden>Lock history</button></div>
+      <div id="historyControls" hidden>
+        <p id="recorded"></p>
+        <time id="clock"></time>
+        <input id="seek" type="range" aria-label="History timestamp" step="1">
+        <div class="row"><button id="play" aria-pressed="false">Play</button><button id="next">Next change</button>
+          <select id="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </div>
+        <label><input id="compare" type="checkbox"> Compare snapshots</label>
+        <div id="compareTools" hidden>
+          <label>Compare with <input id="compareAt" type="datetime-local" step="1"></label>
+          <button id="compareHere">Use selected time</button>
+          <p id="changeLegend">Gold marks changes, blue marks terrain only in the selected snapshot, and purple marks terrain only in the comparison.</p>
+        </div>
+        <details open><summary>Terrain changes here</summary><ul id="changes"></ul></details>
+        <details open><summary>Landmark changes here</summary><ul id="landmarkChanges"></ul></details>
+      </div>
+      <p id="historyState" role="status"></p>
+    </section>
+  </aside>
+  <section class="map" aria-label="World map">
+    <canvas aria-label="Terrain map"></canvas>
+    <div id="markers"></div>
+    <div id="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div>
+    <section id="pinCard" hidden aria-label="Landmark details">
+      <strong id="pinName"></strong><p id="pinText"></p>
+      <input id="pinUrl" readonly aria-label="Location link">
+      <button id="copyPin">Copy location</button> <button id="closePin">Close</button>
+    </section>
+    <output id="status" aria-live="polite"></output>
+  </section>
+</main>
+<dialog id="historyDialog">
+  <form id="unlock">
+    <label>History password <input id="historyPassword" type="password" required autocomplete="off"></label>
+    <button>Unlock</button> <button type="button" id="cancelUnlock">Cancel</button>
+  </form>
+</dialog>
+</body>
 </html>

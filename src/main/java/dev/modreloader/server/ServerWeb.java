@@ -1,6 +1,5 @@
 package dev.modreloader.server;
 
-import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.modreloader.ModReloader;
@@ -20,9 +19,7 @@ import java.util.concurrent.*;
 final class ServerWeb {
     private static HttpServer http;
     private static ExecutorService workers;
-    private static boolean showPlayers;
-    private static volatile byte[] players = "[]".getBytes(StandardCharsets.UTF_8);
-    private static final Gson JSON = new Gson();
+    private static volatile MapWeb map;
     private static final byte[] NONE = new byte[0];
 
     private ServerWeb() {}
@@ -41,9 +38,11 @@ final class ServerWeb {
             String password = System.getenv("MCM8_MAP_PASSWORD");
             if ("password".equals(mapAccess) && (password == null || password.isBlank()))
                 throw new IOException("Set MCM8_MAP_PASSWORD to serve the private map.");
-            showPlayers = Boolean.parseBoolean(properties.getProperty("map.players", "false"));
             var pack = FMLPaths.CONFIGDIR.get().resolve("mcm8-pack.json");
-            var tiles = "off".equals(mapAccess) ? null : new WorldTiles(server, FMLPaths.GAMEDIR.get().resolve("modreloader/map-cache"));
+            if (!"off".equals(mapAccess)) {
+                var world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+                map = new MapWeb(server, world.resolve("mcm8-map"), properties, mapAccess, password);
+            }
             http = HttpServer.create(new InetSocketAddress(bind, port), 32);
             workers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(48),
                     Thread.ofPlatform().name("mcm8-web-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
@@ -58,33 +57,7 @@ final class ServerWeb {
                     return bytes;
                 }, "application/json");
             });
-            if (tiles != null) {
-                byte[] page;
-                try (var resource = ServerWeb.class.getResourceAsStream("/mcm8/map.html")) { page = resource.readAllBytes(); }
-                http.createContext("/map/", exchange -> {
-                    if ("password".equals(mapAccess) && !authorized(exchange, password)) {
-                        try (exchange) {
-                            exchange.getResponseHeaders().set("WWW-Authenticate", "Basic realm=\"MCM8 map\", charset=\"UTF-8\"");
-                            send(exchange, 401, "text/plain", NONE);
-                        }
-                        return;
-                    }
-                    String path = exchange.getRequestURI().getPath();
-                    if (path.equals("/map/")) handle(exchange, () -> page, "text/html; charset=utf-8");
-                    else handle(exchange, () -> {
-                        if (path.equals("/map/dimensions")) return JSON.toJson(tiles.dimensions()).getBytes(StandardCharsets.UTF_8);
-                        if (path.equals("/map/players")) return players;
-                        String[] values = path.split("/", -1);
-                        if (values.length != 6 || !values[2].equals("tile")
-                                || !values[4].matches("-?[0-9]{1,7}") || !values[5].matches("-?[0-9]{1,7}")) return null;
-                        int index;
-                        try { index = Integer.parseInt(values[3]); } catch (NumberFormatException failure) { return null; }
-                        var dimensions = tiles.dimensions();
-                        if (index < 0 || index >= dimensions.size()) return null;
-                        return tiles.tile(dimensions.get(index).id(), Integer.parseInt(values[4]), Integer.parseInt(values[5]));
-                    }, "application/json");
-                });
-            }
+            if (map != null) http.createContext("/map/", map::handle);
             http.start();
             ModReloader.LOGGER.info("[MCM8] Web endpoint listening on {}:{}", bind.getHostAddress(), port);
         } catch (IOException | RuntimeException failure) {
@@ -94,26 +67,25 @@ final class ServerWeb {
     }
 
     static void tick(MinecraftServer server) {
-        if (!showPlayers || server.getTickCount() % 40 != 0) return;
-        var visible = server.getPlayerList().getPlayers().stream()
-                .map(player -> Map.of("name", player.getGameProfile().getName(), "x", player.getX(), "z", player.getZ(),
-                        "dimension", player.level().dimension().location().toString())).toList();
-        players = JSON.toJson(visible).getBytes(StandardCharsets.UTF_8);
+        if (map != null) map.tick(server);
     }
+
+    static MapWeb map() { return map; }
 
     static void stop() {
         if (http != null) http.stop(0);
         if (workers != null) workers.shutdownNow();
         http = null;
         workers = null;
-        showPlayers = false;
-        players = "[]".getBytes(StandardCharsets.UTF_8);
+        if (map != null) map.close();
+        map = null;
     }
 
-    private static boolean authorized(HttpExchange request, String password) {
+    static boolean authorized(HttpExchange request, String user, String password) {
+        if (password == null || password.isBlank()) return false;
         String actual = request.getRequestHeaders().getFirst("Authorization");
         if (actual == null || actual.length() > 1024) return false;
-        String expected = "Basic " + Base64.getEncoder().encodeToString(("viewer:" + password).getBytes(StandardCharsets.UTF_8));
+        String expected = "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
         return MessageDigest.isEqual(actual.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -132,11 +104,12 @@ final class ServerWeb {
         }
     }
 
-    private static void send(HttpExchange exchange, int code, String contentType, byte[] bytes) throws IOException {
+    static void send(HttpExchange exchange, int code, String contentType, byte[] bytes) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", contentType);
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' https://textures.minecraft.net; frame-ancestors 'none'");
+        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         exchange.sendResponseHeaders(code, bytes.length == 0 ? -1 : bytes.length);
         if (bytes.length > 0) exchange.getResponseBody().write(bytes);
     }
