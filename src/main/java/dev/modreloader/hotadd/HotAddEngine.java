@@ -339,6 +339,15 @@ public final class HotAddEngine {
         // is still before any class of this add loads.
         for (NestedMods.Loaded nestedMod : nestedMods) {
             for (Path nestedAt : nestedMod.accessTransformers()) {
+                if (LoadTimeAccess.supports(nestedAt)) {
+                    try {
+                        LoadTimeAccess.install(nestedAt, rollback);
+                        continue;
+                    } catch (Exception failure) {
+                        return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
+                                nestedAt.getFileName() + " could not queue access rules: " + failure.getMessage());
+                    }
+                }
                 LateAccessTransformers.Result late =
                         LateAccessTransformers.apply(nestedAt, rollback);
                 if (!late.ok()) {
@@ -476,6 +485,13 @@ public final class HotAddEngine {
                 // Stock JVMs reject the modifier change; this is JBR-only.
                 if (StockAccess.onlyDatagen(jar)) {
                     ModReloader.LOGGER.info("[MCM8] {} only has access rules for data generation", ids);
+                } else if (LoadTimeAccess.supports(jar)) {
+                    try {
+                        LoadTimeAccess.install(jar, rollback);
+                    } catch (Exception failure) {
+                        return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
+                                jar.getFileName() + " could not queue access rules: " + failure.getMessage());
+                    }
                 } else if (LateAccessTransformers.enabled()) {
                     LateAccessTransformers.Result late = LateAccessTransformers.apply(jar, rollback);
                     if (!late.ok()) {
@@ -716,7 +732,9 @@ public final class HotAddEngine {
         //     loads and its coremod feature is silently dead (jecharacters ->
         //     pinyin search). Apply the same transformers late.
         run.stagePlan.enter(Stage.COREMOD);
-        LateCoremod.Report coremods = LateCoremod.apply(run.coremodJars, rollback);
+        List<ModFileInfo> scriptedMods = new ArrayList<>(NestedMods.fileInfos(run.nestedMods));
+        scriptedMods.add(run.newFileInfo);
+        LateCoremod.Report coremods = LateCoremod.apply(run.coremodJars, scriptedMods, rollback);
         if (!coremods.ok()) {
             return fail(rollback, Stage.COREMOD, FailureKind.COREMOD,
                     "coremod setup failed for " + ids + ": " + coremods.errors());

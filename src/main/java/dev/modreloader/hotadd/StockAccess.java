@@ -53,7 +53,12 @@ public final class StockAccess {
 
     public static boolean canAdapt(Path archive, ModInspection inspection) {
         return inspection.accessTransformers()
-                && (onlyDatagen(archive) || (!inspection.mixins() && supports(archive)));
+                && (onlyDatagen(archive) || (!inspection.mixins() && supports(archive))
+                || LoadTimeAccess.supports(archive));
+    }
+
+    public static String loadedTarget(Path archive) {
+        return LoadTimeAccess.loadedTarget(archive);
     }
 
     public static boolean supports(Path archive) {

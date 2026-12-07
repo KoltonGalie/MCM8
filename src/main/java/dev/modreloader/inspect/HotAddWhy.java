@@ -47,6 +47,10 @@ public final class HotAddWhy {
     }
 
     public static Report of(Path jar) {
+        return of(jar, (path, inspection) -> false);
+    }
+
+    public static Report of(Path jar, java.util.function.BiPredicate<Path, ModInspection> stockAccess) {
         List<String> lines = new ArrayList<>();
         ModInspection inspection;
         try {
@@ -119,14 +123,15 @@ public final class HotAddWhy {
             }
         }
 
-        boolean hotAddable = decide(inspection, at, audit, missing, lines);
+        boolean hotAddable = decide(inspection, at, audit, missing, lines,
+                inspection.accessTransformers() && stockAccess.test(jar, inspection));
         return new Report(lines, hotAddable);
     }
 
     /** Mirrors the engine's VALIDATE gates, in the same order. */
     private static boolean decide(ModInspection inspection, AccessTransformerRules at,
                                   RegistrationAudit.Report audit, List<String> missing,
-                                  List<String> lines) {
+                                  List<String> lines, boolean stockAccess) {
         if (inspection.alreadyLoaded()) {
             lines.add("verdict: already loaded (updating needs a restart; only add is implemented)");
             return false;
@@ -143,11 +148,11 @@ public final class HotAddWhy {
             if (lateAtEnabled()) {
                 lines.add("  note: access transformers via late AT - " + at.describe()
                         + (at.datagenOnly() ? " (all targets are datagen classes)" : ""));
+            } else if (at.datagenOnly() || stockAccess) {
+                lines.add("  note: the running loader can attempt these access rules - " + at.describe());
             } else {
                 lines.add("verdict: refused (access transformers apply at class load; restart with "
-                        + "the jar in mods/) - " + at.describe()
-                        + (at.datagenOnly() ? "; every target is a datagen class, so this refusal "
-                        + "is conservative" : ""));
+                        + "the jar in mods/) - " + at.describe());
                 return false;
             }
         }
@@ -161,7 +166,7 @@ public final class HotAddWhy {
             return false;
         }
         if (inspection.tier() == ModInspection.Tier.HUANGHOU) {
-            lines.add("verdict: refused (needs a full restart: native/coremod or invasive core mixins)");
+            lines.add("verdict: refused (bundled native libraries need a full restart)");
             return false;
         }
         if (inspection.tier() == ModInspection.Tier.GUIFEI) {

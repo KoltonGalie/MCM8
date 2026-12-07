@@ -119,7 +119,7 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
             return "registry content: requires restart/soft restart";
         }
         if (tier == Tier.HUANGHOU) {
-            return "native/coremod: requires full restart";
+            return "bundled native libraries require a full restart";
         }
         for (Dependency dependency : dependencies) {
             if (dependency.required() && !dependency.satisfied()) {

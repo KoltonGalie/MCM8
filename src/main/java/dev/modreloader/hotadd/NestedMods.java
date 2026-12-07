@@ -84,8 +84,8 @@ public final class NestedMods {
             // FML lists an empty AT file too (codecui ships one); only files that
             // parse to rules are a real access need (comment-only files are inert).
             List<Path> usedAts = List.of();
-            if (AccessTransformerRules.read(nested.file()).ruleCount() > 0) {
-                if (!allowLateAt) {
+            if (AccessTransformerRules.read(nested.file()).ruleCount() > 0 && !StockAccess.onlyDatagen(nested.file())) {
+                if (!allowLateAt && !LoadTimeAccess.supports(nested.file())) {
                     throw new AccessTransformer("nested mod " + nested.declaredPath()
                             + " ships an access transformer file; access transformers only apply at startup");
                 }

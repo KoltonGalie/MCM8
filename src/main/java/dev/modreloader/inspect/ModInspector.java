@@ -323,9 +323,7 @@ public final class ModInspector {
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName().toLowerCase(Locale.ROOT);
-                if (name.endsWith(".so") || name.endsWith(".dll") || name.endsWith(".dylib")
-                        || name.startsWith("meta-inf/native-image/")
-                        || name.equals("meta-inf/coremods.json")) {
+                if (name.endsWith(".so") || name.endsWith(".dll") || name.endsWith(".dylib")) {
                     nativeCode = true;
                 }
                 if (!name.endsWith(".class") || entry.getSize() > MAX_CLASS_BYTES) {

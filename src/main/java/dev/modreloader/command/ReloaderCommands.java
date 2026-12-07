@@ -163,7 +163,7 @@ public final class ReloaderCommands {
                                     // Read-only diagnosis: the command succeeded even when the
                                     // verdict is "refused", so the console does not see a failure.
                                     for (String line : dev.modreloader.inspect.HotAddWhy
-                                            .of(resolution.file()).lines()) {
+                                            .of(resolution.file(), dev.modreloader.hotadd.StockAccess::canAdapt).lines()) {
                                         ctx.getSource().sendSuccess(
                                                 () -> Component.literal(line), false);
                                     }
@@ -187,7 +187,7 @@ public final class ReloaderCommands {
                                     // Read-only diagnosis: the command succeeded even when the
                                     // verdict is "refused", so the console does not see a failure.
                                     for (String line : dev.modreloader.inspect.HotAddWhy
-                                            .of(resolution.file()).lines()) {
+                                            .of(resolution.file(), dev.modreloader.hotadd.StockAccess::canAdapt).lines()) {
                                         ctx.getSource().sendSuccess(
                                                 () -> Component.literal(line), false);
                                     }

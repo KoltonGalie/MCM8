@@ -2761,3 +2761,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - On a bundled language provider conflict, loaded its libraries and eligible mods into a private loader. FML can discover the mod module, and the normal game loader continues to resolve Essential's Kotlin classes.
 - Verified the Modrinth catalog install, three-block Veinminer gameplay, and a subsequent Cloth Config install and configuration screen in one running single-player world on stock Java 21.
 - Injected a failure after FML registered the isolated mod. Rollback removed its module and mod-list entries, preserved the original Kotlin loader and integrated server, and kept the runtime ready for further installs.
+
+## 2026-12-07 — Runtime transformation checks
+
+- Routed legacy coremod scripts through NeoForge's engine and resource adapter. Extended the same runtime transform path to method and field targets. Removed the native-library classification for coremod declarations and native-image metadata.
+- Applied access rules at first definition when all targets were still unloaded. A test mod verified that a final class became public and non-final and that a script changed a method result from 1 to 37 before construction.
+- Installed Cloth Config, AppleSkin, and Veinminer in one uninterrupted stock Java 21 session and reopened the saved world with all three mods. Reproduced the class layout blocker for Xaero's World Map and the loaded access targets for Create and Serene Seasons.
+- Verified that deferring Xaero's client restart reopened the same save after the catalog's registry preflight temporarily closed it.

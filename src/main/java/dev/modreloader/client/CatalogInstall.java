@@ -52,12 +52,14 @@ final class CatalogInstall {
     private static final Set<HotAddEngine.FailureKind> RESTART_FAILURES = Set.of(
             HotAddEngine.FailureKind.JBR_REQUIRED, HotAddEngine.FailureKind.MIXIN_RUNTIME,
             HotAddEngine.FailureKind.MIXIN_TARGET, HotAddEngine.FailureKind.ACCESS_TRANSFORMER,
+            HotAddEngine.FailureKind.COREMOD,
             HotAddEngine.FailureKind.UNSUPPORTED_TIER, HotAddEngine.FailureKind.CAPABILITY,
             HotAddEngine.FailureKind.CLIENT_REGISTRATION, HotAddEngine.FailureKind.NETWORK_PAYLOAD,
             HotAddEngine.FailureKind.RUNTIME_DIRTY);
 
     private record Candidate(InstallFiles.Download download, ModInspection inspection, boolean startupOnly,
-                             boolean worldReload, boolean languageProvider, boolean stockAccess) {}
+                             boolean worldReload, boolean languageProvider, boolean stockAccess,
+                             String loadedAccessTarget) {}
     private record Prepared(List<Candidate> candidates, List<Path> paths) {}
     private record LiveBatch(Session session, List<Path> paths, int applied, String reopenWorld,
                              Consumer<Component> success, Consumer<Component> failure) {}
@@ -200,10 +202,12 @@ final class CatalogInstall {
                     throw new IOException("The batch contains two copies of " + services.get(service) + ".");
                 }
             }
+            boolean stockAccess = StockAccess.canAdapt(download.staged(), inspection);
             candidates.add(new Candidate(download, inspection, bootstrap || (!hasMods && !languageProvider),
                     !languageProvider && hasMods && (inspection.registry()
                             || InstallFiles.needsWorldReload(download.staged())), languageProvider,
-                    StockAccess.canAdapt(download.staged(), inspection)));
+                    stockAccess, inspection.accessTransformers() && !stockAccess
+                            ? StockAccess.loadedTarget(download.staged()) : null));
         }
         for (Candidate candidate : candidates) {
             for (ModInspection.Dependency dependency : candidate.inspection().dependencies()) {
@@ -286,7 +290,9 @@ final class CatalogInstall {
             if (connected && candidate.worldReload()) return file + " needs the shared world reloaded.";
             boolean eligibleAccess = lateAccess || candidate.stockAccess();
             if (candidate.inspection().accessTransformers() && !eligibleAccess) {
-                return file + " needs access transformers applied at startup.";
+                String target = candidate.loadedAccessTarget();
+                return file + " needs access transformers applied at startup"
+                        + (target == null ? "." : ". One target is already loaded: " + target + ".");
             }
             if (!candidate.inspection().canHotLoad(registryAdaptation, eligibleAccess, earlier::contains)) {
                 String reason = candidate.inspection().blockReason();

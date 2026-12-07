@@ -5,6 +5,7 @@ import cpw.mods.modlauncher.api.ITransformerVotingContext;
 import cpw.mods.modlauncher.api.TargetType;
 import dev.modreloader.ModReloader;
 import net.neoforged.neoforgespi.coremod.ICoreMod;
+import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -12,6 +13,8 @@ import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.MethodNode;
 
 import java.io.InputStream;
 import java.lang.instrument.ClassDefinition;
@@ -55,10 +58,8 @@ import dev.modreloader.reflect.JvmAccess;
  *       redefined back to the bytes it had before.</li>
  * </ul>
  *
- * <p>Scope: class-level transformers whose node type is {@code ClassNode} or
- * {@code byte[]} (what NeoForge coremods use). Method/field-level transformers are
- * reported as skipped instead of failing the add, and a target in a class loader we
- * cannot reach simply stays deferred. A transform that changes the layout of an
+ * <p>Applies class, method and field transforms through the same per-class path.
+ * A transform that changes the layout of an
  * already-loaded class needs JBR's enhanced redefinition - same rule as
  * {@link MixinSupport}.
  */
@@ -177,7 +178,7 @@ public final class LateCoremod {
      *             jars: jecharacters ships its {@code ICoreMod} in the nested coremod
      *             jar, so scanning only the outer jar finds nothing
      */
-    public static Report apply(List<Path> jars, Rollback rollback) {
+    public static Report apply(List<Path> jars, List<ModFileInfo> modFiles, Rollback rollback) {
         List<Path> declared = new ArrayList<>();
         List<String> implementations = new ArrayList<>();
         for (Path jar : jars) {
@@ -196,9 +197,6 @@ public final class LateCoremod {
                 return new Report(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                         List.of("cannot read " + SERVICE + " in " + jar.getFileName() + ": " + t));
             }
-        }
-        if (implementations.isEmpty()) {
-            return Report.empty();
         }
         // FML gives every game-layer module the same loader, but a non-dev install
         // can differ; try our own loader first and fall back to the layer's finder.
@@ -219,6 +217,21 @@ public final class LateCoremod {
         // One chained byte transform per target class name.
         Map<String, BytesTransform> byClass = new LinkedHashMap<>();
         Map<String, List<String>> owners = new LinkedHashMap<>();
+        var scripts = modFiles.stream().flatMap(file -> file.getFile().getCoreMods().stream()).toList();
+        if (!scripts.isEmpty()) {
+            try {
+                var transformers = ScriptCoremods.load(scripts);
+                coremods.addAll(scripts.stream().map(script -> script.name()).toList());
+                for (ITransformer<?> transformer : transformers) {
+                    addTransformer(transformer, byClass, owners, transformerNames, skipped);
+                }
+                ModReloader.LOGGER.info("[MCM8] NeoForge initialized {} coremod script(s) with {} transformer(s)",
+                        scripts.size(), transformers.size());
+            } catch (Throwable failure) {
+                errors.add("Cannot activate NeoForge coremod scripts: " + describe(failure));
+            }
+        }
+        if (scripts.isEmpty() && implementations.isEmpty()) return Report.empty();
         for (String implementation : implementations) {
             Object coremod;
             try {
@@ -256,7 +269,7 @@ public final class LateCoremod {
                 }
             }
         }
-        if (byClass.isEmpty()) {
+        if (byClass.isEmpty() || !errors.isEmpty()) {
             return new Report(coremods, transformerNames, redefined, eager, deferred, skipped, errors);
         }
 
@@ -419,43 +432,48 @@ public final class LateCoremod {
         return report;
     }
 
-    /** Collects one transformer's class-level targets into the per-class chain. */
+    /** Collects one transformer's targets into the per-class chain. */
     private static void addTransformer(ITransformer<?> transformer, Map<String, BytesTransform> byClass,
                                        Map<String, List<String>> owners, List<String> names,
                                        List<String> skipped) {
         TargetType<?> targetType = transformer.getTargetType();
         Class<?> nodeType = targetType.getNodeType();
-        BytesTransform transform;
-        if (nodeType == ClassNode.class) {
-            transform = nodeTransform(transformer);
-        } else if (nodeType == byte[].class) {
-            transform = bytesTransform(transformer);
-        } else {
-            skipped.add(transformer.getClass().getSimpleName() + " (node type "
-                    + nodeType.getName() + " cannot be applied late)");
-            return;
+        if (targetType == TargetType.PRE_CLASS) {
+            throw new IllegalArgumentException("a pre-class transformer needs ModLauncher's startup order");
         }
-        Set<String> targets = new LinkedHashSet<>();
+        Map<String, List<ITransformer.Target<?>>> targets = new LinkedHashMap<>();
         for (ITransformer.Target<?> target : transformer.targets()) {
             String name = target.className();
             if (name == null || name.isEmpty()) {
                 continue;
             }
-            targets.add(name.replace('/', '.'));
+            targets.computeIfAbsent(name.replace('/', '.'), key -> new ArrayList<>()).add(target);
         }
         if (targets.isEmpty()) {
             skipped.add(transformer.getClass().getSimpleName() + " (no class-level targets)");
             return;
         }
         names.add(transformer.getClass().getSimpleName() + " -> " + targets.size() + " target(s)");
-        for (String dotted : targets) {
+        for (var entry : targets.entrySet()) {
+            String dotted = entry.getKey();
+            BytesTransform transform;
+            if (nodeType == ClassNode.class) {
+                transform = nodeTransform(transformer);
+            } else if (nodeType == byte[].class) {
+                transform = bytesTransform(transformer);
+            } else if (nodeType == MethodNode.class || nodeType == FieldNode.class) {
+                transform = memberTransform(transformer, entry.getValue());
+            } else {
+                throw new IllegalArgumentException("unsupported transformer node " + nodeType.getName());
+            }
             BytesTransform previous = byClass.get(dotted);
             if (previous == null) {
                 byClass.put(dotted, transform);
             } else {
                 byClass.put(dotted, (className, bytes) -> {
                     byte[] intermediate = previous.apply(className, bytes);
-                    return intermediate == null ? null : transform.apply(className, intermediate);
+                    byte[] result = transform.apply(className, intermediate == null ? bytes : intermediate);
+                    return result == null ? intermediate : result;
                 });
             }
             owners.computeIfAbsent(dotted, key -> new ArrayList<>())
@@ -464,13 +482,37 @@ public final class LateCoremod {
     }
 
     @SuppressWarnings("unchecked")
+    private static BytesTransform memberTransform(ITransformer<?> transformer,
+                                                  List<ITransformer.Target<?>> targets) {
+        return nodeTransform((node, vote) -> {
+            for (var target : targets) {
+                if (target.targetType() == TargetType.METHOD) {
+                    var typed = (ITransformer<MethodNode>) transformer;
+                    node.methods.replaceAll(method -> method.name.equals(target.elementName())
+                            && method.desc.equals(target.elementDescriptor()) ? typed.transform(method, vote) : method);
+                } else {
+                    var typed = (ITransformer<FieldNode>) transformer;
+                    node.fields.replaceAll(field -> field.name.equals(target.elementName())
+                            ? typed.transform(field, vote) : field);
+                }
+            }
+            return node;
+        });
+    }
+
+    @SuppressWarnings("unchecked")
     private static BytesTransform nodeTransform(ITransformer<?> transformer) {
         ITransformer<ClassNode> typed = (ITransformer<ClassNode>) transformer;
+        return nodeTransform(typed::transform);
+    }
+
+    private static BytesTransform nodeTransform(
+            java.util.function.BiFunction<ClassNode, ITransformerVotingContext, ClassNode> transform) {
         return (className, bytes) -> {
             ClassReader reader = new ClassReader(bytes);
             ClassNode node = new ClassNode();
             reader.accept(node, 0);
-            ClassNode out = typed.transform(node, context(className));
+            ClassNode out = transform.apply(node, context(className));
             if (out == null) {
                 return null;
             }
