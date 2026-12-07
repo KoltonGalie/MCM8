@@ -84,6 +84,25 @@ class CatalogTest {
     }
 
     @Test
+    void acceptsIndependentLanguageAdaptersAndDefersMixedStartupServices(@TempDir Path root) throws IOException {
+        String language = "net.neoforged.neoforgespi.language.IModLanguageLoader";
+        String transformer = "cpw.mods.modlauncher.api.ITransformationService";
+        var entries = new java.util.HashMap<>(Map.of(
+                "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nFMLModType: LIBRARY\r\n\r\n",
+                "META-INF/services/" + language, "example.OtherAdapter\n",
+                "example/OtherAdapter.class", "fixture",
+                "META-INF/neoforge.mods.toml", "# some language libraries also have metadata"));
+        Path adapter = zip(root.resolve("adapter.jar"), entries);
+        assertEquals(java.util.Set.of("example.OtherAdapter"),
+                InstallFiles.runtimeLanguageProviders(adapter, InstallFiles.launchEntries(adapter)));
+
+        entries.put("META-INF/services/" + transformer, "example.Startup\n");
+        entries.put("example/Startup.class", "fixture");
+        Path startup = zip(root.resolve("startup.jar"), entries);
+        assertTrue(InstallFiles.runtimeLanguageProviders(startup, InstallFiles.launchEntries(startup)).isEmpty());
+    }
+
+    @Test
     void doesNotTreatPlainArchivesOrBrokenModMetadataAsLaunchLibraries(@TempDir Path root) throws IOException {
         assertFalse(InstallFiles.isLaunchLibrary(zip(root.resolve("plain.jar"), "example/Plain.class")));
         String manifest = "Manifest-Version: 1.0\r\nFMLModType: LIBRARY\r\n\r\n";

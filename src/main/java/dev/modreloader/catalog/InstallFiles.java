@@ -19,12 +19,13 @@ public final class InstallFiles {
 
     private InstallFiles() {}
 
+    private static final String LANGUAGE_SERVICE = "net.neoforged.neoforgespi.language.IModLanguageLoader";
     private static final List<String> LOADER_SERVICES = List.of(
             "cpw.mods.modlauncher.api.ITransformationService",
             "net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
             "net.neoforged.neoforgespi.locating.IDependencyLocator",
             "net.neoforged.neoforgespi.locating.IModFileReader",
-            "net.neoforged.neoforgespi.language.IModLanguageLoader");
+            LANGUAGE_SERVICE);
 
     /**
      * NeoForge can use manifest-declared libraries and service providers during launch,
@@ -47,6 +48,24 @@ public final class InstallFiles {
                 }
             }
             return Map.copyOf(entries);
+        }
+    }
+
+    /** Language adapters in library archives can be registered independently of mod discovery. */
+    public static Set<String> runtimeLanguageProviders(Path archive, Map<String, String> services) throws IOException {
+        if (services.isEmpty() || services.keySet().stream().anyMatch(key -> !key.startsWith(LANGUAGE_SERVICE + "/"))) {
+            return Set.of();
+        }
+        try (JarFile jar = new JarFile(archive.toFile(), false)) {
+            var manifest = jar.getManifest();
+            if (manifest == null) return Set.of();
+            var attributes = manifest.getMainAttributes();
+            String type = attributes.getValue("FMLModType");
+            if (!("LIBRARY".equals(type) || "LANGPROVIDER".equals(type))
+                    || attributes.getValue("MixinConfigs") != null
+                    || jar.getJarEntry("META-INF/coremods.json") != null
+                    || jar.getJarEntry("META-INF/accesstransformer.cfg") != null) return Set.of();
+            return Set.copyOf(services.values());
         }
     }
 

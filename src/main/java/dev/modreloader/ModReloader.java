@@ -1,5 +1,6 @@
 package dev.modreloader;
 
+import dev.modreloader.hotadd.RuntimeLanguageProviders;
 import com.mojang.logging.LogUtils;
 import dev.modreloader.catalog.CatalogSync;
 import dev.modreloader.capability.Capabilities;
@@ -80,7 +81,7 @@ public final class ModReloader {
         if (WATCHER != null) {
             return;
         }
-        WATCHER = new ModsFolderWatcher(WATCHER_CONFIG, listener);
+        WATCHER = new ModsFolderWatcher(WATCHER_CONFIG, listener, RuntimeLanguageProviders::activeArchive);
         WATCHER.start();
         logMixinRuntime();
     }

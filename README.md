@@ -43,6 +43,11 @@ can run in hidden helper classes when their target is already loaded. JetBrains
 Runtime with enhanced class redefinition covers more changes to loaded classes.
 The game log records the specific reason when a catalog install needs a restart.
 
+The catalog can register supported language-provider libraries during play.
+KotlinLangForge and Veinminer 2.14.1 were tested together on stock Java.
+MCM8 can also adapt supported direct field reads from access transformers.
+Other startup services and access changes may still require a restart.
+
 The installer checks dependency batches before applying them and activates eligible
 JARs in dependency order. When a live install
 adds server data in single-player, it saves and reopens the world. Minecraft's

@@ -2731,3 +2731,8 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 ## 2026-12-07 — MCM8 branding
 
 - Renamed the fork, in-game labels, and artifact to MCM8. The mod ID, commands, and network channel identifiers retain compatibility with prior builds.
+
+## 2026-12-07 — Live language providers and field reads
+
+- Registered eligible library-only NeoForge language services after loading their bundled modules. Tested KotlinLangForge with a compiled Kotlin fixture and a second adapter with its own language ID.
+- Applied public read-only field access rules at the added mod's call sites on stock Java. Verified the Modrinth download and activation of KotlinLangForge and Veinminer 2.14.1 in the same running single-player world, including execution of the login callback that reads the server field.

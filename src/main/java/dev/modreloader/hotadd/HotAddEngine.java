@@ -4,6 +4,7 @@ import cpw.mods.jarhandling.JarContents;
 import cpw.mods.jarhandling.SecureJar;
 import dev.modreloader.ModReloader;
 import dev.modreloader.Platform;
+import dev.modreloader.catalog.InstallFiles;
 import dev.modreloader.capability.Capabilities;
 import dev.modreloader.inspect.MixinRuntimeSupport;
 import dev.modreloader.inspect.ModInspection;
@@ -24,6 +25,7 @@ import net.neoforged.neoforgespi.language.ModFileScanData;
 import net.neoforged.neoforgespi.locating.IModFile;
 import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -91,6 +93,7 @@ public final class HotAddEngine {
         List<ModInfo> primaryInfos;
         List<ModFileParser.MixinConfig> mixinConfigs;
         boolean registryContent;
+        boolean stockFieldAccess;
         ModInspection inspectionForNotice;
         List<Path> coremodJars;
         Set<String> moduleNames;
@@ -142,6 +145,15 @@ public final class HotAddEngine {
                             + (Platform.isClient() ? "the game" : "the server")
                             + " with the working jars in mods/ before adding more",
                     Stage.VALIDATE, FailureKind.RUNTIME_DIRTY, List.of());
+        }
+
+        try {
+            var providers = InstallFiles.runtimeLanguageProviders(jar, InstallFiles.launchEntries(jar));
+            if (!providers.isEmpty()) {
+                return RuntimeLanguageProviders.add(jar, providers);
+            }
+        } catch (IOException failure) {
+            return new Result(false, failure.getMessage(), Stage.VALIDATE, FailureKind.INVALID_METADATA, List.of());
         }
 
         // A distribution wrapper (MezzConfig "standalone") has no mods.toml of its
@@ -474,6 +486,8 @@ public final class HotAddEngine {
                             ids, late.summary());
                     late.messages().forEach(message ->
                             ModReloader.LOGGER.info("[ModReloader] late AT {}", message));
+                } else if (!inspection.mixins() && run.nested.nested().isEmpty() && StockFieldAccess.supports(jar)) {
+                    run.stockFieldAccess = true;
                 } else {
                     return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
                             ids + " ships " + dev.modreloader.inspect.AccessTransformerRules.ENTRY
@@ -585,6 +599,17 @@ public final class HotAddEngine {
             extraJars.add(SecureJar.from(JarContents.of(jar)));
         }
         run.moduleNames = ModuleInjector.addToGameLayer(newFileInfos, extraJars);
+        if (run.stockFieldAccess) {
+            try {
+                String moduleName = run.modFile.getSecureJar().name();
+                Module module = net.neoforged.fml.loading.FMLLoader.getGameLayer().findModule(moduleName)
+                        .orElseThrow();
+                StockFieldAccess.install(jar, module, rollback);
+            } catch (Exception failure) {
+                return fail(rollback, Stage.VALIDATE, FailureKind.ACCESS_TRANSFORMER,
+                        ids + " needs enhanced access transformation: " + failure.getMessage());
+            }
+        }
         return null;
     }
 

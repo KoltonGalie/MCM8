@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Polls the mods folder and the dev inbox for new jars.
@@ -55,6 +56,7 @@ public final class ModsFolderWatcher {
 
     private final ModWatcherConfig config;
     private final Consumer<List<Candidate>> listener;
+    private final Predicate<Path> activeLanguageArchive;
     private final Path modsDir = FMLPaths.MODSDIR.get();
     private final Path inboxDir = FMLPaths.GAMEDIR.get().resolve("modreloader/inbox");
     private final Map<Path, Fingerprint> seen = new HashMap<>();
@@ -68,9 +70,11 @@ public final class ModsFolderWatcher {
     private boolean started;
     private volatile List<Candidate> lastCandidates = List.of();
 
-    public ModsFolderWatcher(ModWatcherConfig config, Consumer<List<Candidate>> listener) {
+    public ModsFolderWatcher(ModWatcherConfig config, Consumer<List<Candidate>> listener,
+                             Predicate<Path> activeLanguageArchive) {
         this.config = config;
         this.listener = listener;
+        this.activeLanguageArchive = activeLanguageArchive;
     }
 
     public synchronized void start() {
@@ -140,6 +144,7 @@ public final class ModsFolderWatcher {
                     skip(jar, "failed earlier with the same size/mtime");
                     continue;
                 }
+                if (activeLanguageArchive.test(jar)) continue;
                 ModInspection inspection = ModInspector.inspect(jar);
                 if (inspection.alreadyLoaded() || (inspection.ok() && inspection.mods().stream()
                         .anyMatch(mod -> net.neoforged.fml.ModList.get().isLoaded(mod.modId())))) {
@@ -234,9 +239,10 @@ public final class ModsFolderWatcher {
                 if (count < required) {
                     continue;
                 }
-                ModInspection inspection = ModInspector.inspect(jar);
                 seen.put(jar, fingerprint);
                 stable.remove(jar);
+                if (activeLanguageArchive.test(jar)) continue;
+                ModInspection inspection = ModInspector.inspect(jar);
                 // A jar whose modId is already loaded is an update/replacement, not a
                 // new mod. Updates are not supported (the old classes cannot be
                 // unloaded) and replacing a jar under a running SecureJarHandler

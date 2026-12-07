@@ -89,6 +89,16 @@ the same running world on enhanced JBR. Mouse Tweaks adds an interface to an
 already-loaded screen, and the JBR test rejected the redefine. The official
 Essential startup library still stages for a client restart.
 
+MCM8 0.1.3 can register eligible NeoForge language-provider libraries and
+load their bundled libraries in a running game. With stock Java 21, the
+catalog downloaded KotlinLangForge 2.20.1 and Veinminer 2.14.1 from Modrinth,
+activated them in the same single-player world, and exercised Veinminer's
+login handler. MCM8 rewrites supported direct public-field reads in the
+added mod when the JVM cannot widen the loaded Minecraft class. Tests also
+loaded a small Kotlin mod and a separate language-adapter fixture. Field
+writes, class/method access changes, and other startup services can still
+require enhanced redefinition or a restart.
+
 ## 一句话
 
 只读分析器 v0 可用；热加引擎在 NeoForge 1.21.1 dev 环境验证到四档里的前三档——**嫔级**（无 mixin/注册表）、

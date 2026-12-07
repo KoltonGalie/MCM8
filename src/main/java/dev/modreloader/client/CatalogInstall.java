@@ -7,6 +7,8 @@ import dev.modreloader.catalog.ModCatalog;
 import dev.modreloader.hotadd.HotAddEngine;
 import dev.modreloader.hotadd.LateAccessTransformers;
 import dev.modreloader.hotadd.RunState;
+import dev.modreloader.hotadd.RuntimeLanguageProviders;
+import dev.modreloader.hotadd.StockFieldAccess;
 import dev.modreloader.inspect.ModInspection;
 import dev.modreloader.inspect.ModInspector;
 import dev.modreloader.launch.Relauncher;
@@ -55,7 +57,7 @@ final class CatalogInstall {
             HotAddEngine.FailureKind.RUNTIME_DIRTY);
 
     private record Candidate(InstallFiles.Download download, ModInspection inspection, boolean startupOnly,
-                             boolean worldReload) {}
+                             boolean worldReload, boolean languageProvider, boolean stockFieldAccess) {}
     private record Prepared(List<Candidate> candidates, List<Path> paths) {}
     private record LiveBatch(Session session, List<Path> paths, int applied, String reopenWorld,
                              Consumer<Component> success, Consumer<Component> failure) {}
@@ -160,14 +162,18 @@ final class CatalogInstall {
         for (int index = 0; index < fetched.size(); index++) {
             InstallFiles.Download download = fetched.get(index);
             Map<String, String> services = InstallFiles.launchEntries(download.staged());
-            boolean bootstrap = !services.isEmpty();
+            Set<String> languageServices = InstallFiles.runtimeLanguageProviders(download.staged(), services);
+            boolean languageProvider = !languageServices.isEmpty();
+            boolean bootstrap = !services.isEmpty() && !languageProvider;
             ModInspection inspection = ModInspector.inspect(download.staged());
             boolean hasMods = inspection.ok() && !inspection.mods().isEmpty();
-            if (!hasMods && !InstallFiles.isLaunchLibrary(download.staged())) {
+            if (!hasMods && !languageProvider && !InstallFiles.isLaunchLibrary(download.staged())) {
                 throw new IOException(download.filename() + " is not a loadable NeoForge mod JAR. " + inspection.error());
             }
             Path onDisk = mods.resolve(download.filename());
-            if ((!hasMods || pinned) && Files.isRegularFile(onDisk) && Files.mismatch(onDisk, download.staged()) == -1) {
+            if ((!hasMods || pinned || languageProvider) && Files.isRegularFile(onDisk)
+                    && Files.mismatch(onDisk, download.staged()) == -1) {
+                if (languageProvider && RuntimeLanguageProviders.active(onDisk, languageServices)) continue;
                 matchedStaged.add(onDisk);
             }
             boolean root = index == fetched.size() - 1;
@@ -194,8 +200,10 @@ final class CatalogInstall {
                     throw new IOException("The batch contains two copies of " + services.get(service) + ".");
                 }
             }
-            candidates.add(new Candidate(download, inspection, bootstrap || !hasMods,
-                    hasMods && (inspection.registry() || InstallFiles.needsWorldReload(download.staged()))));
+            candidates.add(new Candidate(download, inspection, bootstrap || (!hasMods && !languageProvider),
+                    !languageProvider && hasMods && (inspection.registry()
+                            || InstallFiles.needsWorldReload(download.staged())), languageProvider,
+                    inspection.accessTransformers() && !inspection.mixins() && StockFieldAccess.supports(download.staged())));
         }
         for (Candidate candidate : candidates) {
             for (ModInspection.Dependency dependency : candidate.inspection().dependencies()) {
@@ -221,9 +229,9 @@ final class CatalogInstall {
         List<Path> planned = downloads.stream().map(download -> mods.resolve(download.filename())).toList();
         if (ModReloader.WATCHER != null) ModReloader.WATCHER.trackCatalogInstall(planned);
         try {
-            List<Path> paths = new ArrayList<>(prepared.paths());
-            paths.addAll(InstallFiles.publish(mods, downloads));
-            return new Prepared(candidates, List.copyOf(paths));
+            InstallFiles.publish(mods, downloads);
+            List<Path> paths = candidates.stream().map(candidate -> mods.resolve(candidate.download().filename())).toList();
+            return new Prepared(candidates, paths);
         } catch (IOException | RuntimeException e) {
             if (ModReloader.WATCHER != null) ModReloader.WATCHER.untrackCatalogInstall(planned);
             throw e;
@@ -274,11 +282,13 @@ final class CatalogInstall {
         for (Candidate candidate : candidates) {
             String file = candidate.download().filename();
             if (candidate.startupOnly()) return file + " runs a startup service or supplies a launch library.";
+            if (candidate.languageProvider()) continue;
             if (connected && candidate.worldReload()) return file + " needs the shared world reloaded.";
-            if (candidate.inspection().accessTransformers() && !lateAccess) {
+            boolean eligibleAccess = lateAccess || candidate.stockFieldAccess();
+            if (candidate.inspection().accessTransformers() && !eligibleAccess) {
                 return file + " needs access transformers applied at startup.";
             }
-            if (!candidate.inspection().canHotLoad(registryAdaptation, lateAccess, earlier::contains)) {
+            if (!candidate.inspection().canHotLoad(registryAdaptation, eligibleAccess, earlier::contains)) {
                 String reason = candidate.inspection().blockReason();
                 return file + " needs normal startup" + (reason == null ? "." : " (" + reason + ").");
             }

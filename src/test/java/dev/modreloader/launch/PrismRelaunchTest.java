@@ -77,8 +77,11 @@ class PrismRelaunchTest {
 
     private static void awaitFile(Path path) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-        while (!Files.isRegularFile(path) && System.nanoTime() < deadline) Thread.sleep(30);
-        assertTrue(Files.isRegularFile(path), path.toString());
+        while (System.nanoTime() < deadline) {
+            if (Files.isRegularFile(path) && Files.size(path) > 0) return;
+            Thread.sleep(30);
+        }
+        throw new AssertionError("No marker contents written to " + path);
     }
 
     public static final class Probe {
