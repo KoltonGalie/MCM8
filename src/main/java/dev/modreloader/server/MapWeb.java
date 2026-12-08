@@ -56,7 +56,7 @@ final class MapWeb implements AutoCloseable {
         background.execute(() -> {
             try {
                 MapHistory recordingHistory = recording ? new MapHistory(world.resolve("history-v1"),
-                        TimeUnit.DAYS.toMillis(days), 1024L * 1024 * megabytes,
+                        days, 90, 1024L * 1024 * megabytes,
                         TimeUnit.SECONDS.toMillis(windowSeconds), Clock.systemUTC()) : null;
                 var state = new MapLandmarks(world.resolve("landmarks.json"), recordingHistory);
                 state.spawn(spawn);

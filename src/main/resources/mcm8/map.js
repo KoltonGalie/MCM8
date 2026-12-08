@@ -441,17 +441,33 @@ function dateInput(value) {
     return new Date(value-time.getTimezoneOffset()*60000).toISOString().slice(0,19);
 }
 
+function dailyFor(info, at) {
+    if (at === null) return undefined;
+    const endOfDay = Math.floor(at / 86400000) * 86400000 + 86399999;
+    return info.daily?.find(day => day.at === endOfDay);
+}
+
+function printTime(info, at) {
+    const snapshot = dailyFor(info,at);
+    return snapshot ? 'Daily snapshot · '+snapshot.date+' UTC' : date(at);
+}
+
 function seek(at) {
     if (!state.archive) return;
-    state.at = Math.min(state.archive.latest,Math.max(state.archive.started,at));
+    const selected = dailyFor(state.archive,at)?.at ?? at;
+    state.at = Math.min(state.archive.latest,Math.max(state.archive.started,selected));
     $('seek').value = state.at;
-    $('clock').textContent = date(state.at);
+    $('clock').textContent = printTime(state.archive,state.at);
     refresh();
 }
 
 function applyTimeline(info) {
     state.archive = info;
-    $('historyState').textContent = !info.baselineComplete ? 'The first terrain scan is still running.'
+    state.at ??= info.latest;
+    state.at = dailyFor(info,state.at)?.at ?? state.at;
+    state.compare = dailyFor(info,state.compare)?.at ?? state.compare;
+    $('historyState').textContent = info.storagePaused ? 'Recording is paused because the archive cannot fit a complete checkpoint.'
+        : !info.baselineComplete ? 'The first terrain scan is still running.'
         : state.at !== null && state.at < info.availableFrom ? 'This period has no retained data.' : '';
     $('historyLogin').hidden = true;
     $('historyLogout').hidden = !state.auth;
@@ -460,9 +476,11 @@ function applyTimeline(info) {
     const range = $('seek');
     range.min = info.started;
     range.max = info.latest;
-    if (state.at === null) state.at = info.latest;
     range.value = state.at;
-    $('clock').textContent = date(state.at);
+    $('clock').textContent = printTime(info,state.at);
+    const reference = dailyFor(info,state.compare);
+    $('compareLabel').hidden = !reference;
+    if (reference) $('compareLabel').textContent = printTime(info,reference.at);
     $('changes').replaceChildren(...info.changes.slice(-50).reverse().map(change => {
         const parts = [];
         if (change.baseline) parts.push(change.baseline+' baseline');
@@ -471,6 +489,11 @@ function applyTimeline(info) {
         return eventButton(change.at,parts.join(' · '));
     }));
     if (!info.changes.length) $('changes').append(listText('No recorded terrain changes in this view.'));
+    $('dailyPanel').hidden = !info.daily?.length;
+    $('dailySnapshots').replaceChildren(...[...(info.daily || [])].reverse().map(day =>
+        eventButton(day.at,day.date+' UTC',day.changed
+            ? day.changed+(day.changed === 1 ? ' tile changed here' : ' tiles changed here')
+            : 'No terrain changes here')));
     $('landmarkChanges').replaceChildren(...info.landmarks.slice(-50).reverse().map(({at,event}) => {
         const pin = event.after || event.before;
         const label = event.before && event.after && event.before.name !== event.after.name
@@ -487,21 +510,26 @@ function listText(text) {
     return item;
 }
 
-function eventButton(at,label) {
+function eventButton(at,label,subtitle = date(at)) {
     const row = document.createElement('li'), button = document.createElement('button');
     button.textContent = label;
     button.title = date(at);
     button.onclick = () => { stopPlaying(); seek(at); };
     const stamp = document.createElement('div');
-    stamp.textContent = date(at);
+    stamp.textContent = subtitle;
     row.append(button,stamp);
     return row;
 }
 
-function nextEvent() {
+function eventTimes(playAll) {
+    const {changes,landmarks,daily = []} = state.archive;
+    const snapshots = playAll ? daily : daily.filter((day,index) => day.changed > 0 || index === 0);
+    return [...changes,...landmarks,...snapshots].map(event => event.at).sort((a,b) => a-b);
+}
+
+function nextEvent(playAll = false) {
     if (!state.archive) return undefined;
-    const times = [...state.archive.changes,...state.archive.landmarks].map(event => event.at).sort((a,b) => a-b);
-    return times.find(at => at > state.at);
+    return eventTimes(playAll).find(at => at > state.at);
 }
 
 function stopPlaying() {
@@ -514,15 +542,15 @@ function stopPlaying() {
 function startPlaying() {
     stopPlaying();
     if (!state.archive) return;
-    if (nextEvent() === undefined) {
-        const first = [...state.archive.changes,...state.archive.landmarks].reduce((min,event) => Math.min(min,event.at),Infinity);
+    if (nextEvent(true) === undefined) {
+        const first = eventTimes(true)[0];
         if (!Number.isFinite(first)) return;
         seek(first);
     }
     $('play').textContent = 'Pause';
     $('play').setAttribute('aria-pressed',true);
     playback = setInterval(() => {
-        const at = nextEvent();
+        const at = nextEvent(true);
         if (at === undefined) stopPlaying();
         else seek(at);
     },2000 / +$('speed').value);
@@ -553,14 +581,19 @@ $('speed').onchange = () => { if (playback) startPlaying(); };
 $('compare').onchange = () => {
     $('compareTools').hidden = !$('compare').checked;
     const change = state.archive?.changes.filter(entry => entry.from <= state.at && (entry.explored || entry.changed)).at(-1);
-    const prior = change ? Math.max(state.archive.availableFrom,change.from - 1) : state.archive.availableFrom;
+    const olderDay = state.archive?.daily?.filter(day => day.at < state.at).at(-1);
+    const prior = change ? Math.max(state.archive.availableFrom,change.from - 1) : olderDay?.at ?? state.archive.availableFrom;
     state.compare = $('compare').checked ? prior : null;
     if (state.compare !== null) $('compareAt').value = dateInput(state.compare);
     refresh();
 };
 $('compareAt').onchange = () => {
     const at = new Date($('compareAt').value).getTime();
-    if (Number.isFinite(at)) { state.compare = at; refresh(); }
+    if (Number.isFinite(at)) {
+        state.compare = dailyFor(state.archive,at)?.at ?? at;
+        $('compareAt').value = dateInput(state.compare);
+        refresh();
+    }
 };
 $('compareHere').onclick = () => { state.compare = state.at; $('compareAt').value = dateInput(state.at); refresh(); };
 $('historyLogin').onclick = () => $('historyDialog').showModal();

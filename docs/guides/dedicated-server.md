@@ -82,17 +82,21 @@ Set `map.players=true` to enable player locations. Each player must still run `/
 
 Switch to **History** to scrub saved snapshots, play grouped changes at different speeds, or jump to the next event within the current view. Use **Compare snapshots** to highlight differences in either map style. Terrain entries distinguish the initial baseline, newly mapped tiles, and changes to previously mapped tiles. Landmark changes appear in their own list. File timestamps reflect when MCM8 observed the saved terrain. They cannot reliably identify who placed or broke a block.
 
+With the default settings, MCM8 keeps detailed terrain history for the current UTC day and days up to 30 days old. Days 31 through 90 get one end-of-day snapshot each, including days without terrain changes. **Daily snapshots (UTC)** lists those dates for playback and comparison. Each snapshot uses the last recorded tile for each chunk that changed that day and carries forward unchanged terrain. Existing archives are read in place. Data already pruned by an older release cannot be recovered.
+
 | Property | Default | Effect |
 | --- | --- | --- |
 | `map.history.record` | `true` | Scan saved chunks and record revisions in the background. Turning this off leaves the on-disk archive in place and disables its endpoints. |
 | `map.history.access` | `private` | Require the `historian` password for all history endpoints. Use `public` to share history with the map's permitted viewers or `off` to disable archive access while allowing recording. |
-| `map.history.retentionDays` | `30` | Allow viewing within the retained time window. Keep one older checkpoint per tile if needed to reconstruct the first retained snapshot. |
-| `map.history.maxMiB` | `256` | Cap compressed terrain revisions and landmark events. The oldest entries, including checkpoints when necessary, are removed when the cap is reached. |
+| `map.history.retentionDays` | `30` | Keep detailed history through this many days of UTC age. Older terrain rolls up daily through day 90. An existing detailed setting above 90 days still applies. |
+| `map.history.maxMiB` | `256` | One cap for compressed terrain revisions, daily indexes, and landmark events. Older history is removed first. Checkpoints needed for listed snapshots stay available. If a complete checkpoint cannot fit, recording pauses until the cap is raised and the server restarts. |
 | `map.history.windowSeconds` | `300` | Group terrain revisions in the current view into time windows. |
 | `map.history.chunksPerSlice` | `24` | Limit recorder work per background pass, with a pause between passes. |
 
 Set the dedicated server environment variable `MCM8_MAP_HISTORY_PASSWORD` to enable private archive viewing. Without it, private history endpoints return HTTP 404 to every viewer. The viewer's normal map password grants access to the live map only. Review production sharing before switching to `public`.
 
-The map stores its cache, landmarks, visibility preferences, and history under `<world>/mcm8-map/`. Include this directory when backing up the world. The history size cap covers compressed archive files. The regenerable live cache is separate. A new map shows recording progress as it scans the saved regions. The recorder sees the most recent saved state at scan time, so edits made and reverted between saves or scans can be absent. Time or space limits can leave gaps. The viewer shows when a period or area has no retained data.
+The private timeline endpoint adds a `daily` array. Each entry includes the UTC date, the end-of-day timestamp in milliseconds to pass to the existing history tile endpoint, and the number of changed chunks in the requested area. Intraday requests in the rolled-up period resolve to the latest available daily checkpoint at or before the requested time. Landmark logs keep their existing detailed retention and are excluded from daily terrain snapshots.
+
+The map stores its cache, landmarks, visibility preferences, and history under `<world>/mcm8-map/`. Include this directory when backing up the world. Daily indexes are verified and published atomically before redundant terrain revisions are deleted. The regenerable live cache is separate from the history storage cap. The recorder sees the most recent saved state at scan time, so edits made and reverted between saves or scans can be absent. Time or space limits can leave gaps. The viewer shows when a period or area has no retained data.
 
 See the [Linux admin panel prompt](admin-panel-prompt.md) for building a separate operations UI around the mod.

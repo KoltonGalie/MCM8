@@ -28,6 +28,10 @@ final class TerrainRecorder {
 
     void scan() {
         try {
+            if (history.paused()) {
+                history.prune();
+                return;
+            }
             long now = System.currentTimeMillis();
             if (started == 0) {
                 if (now < nextCycle) return;

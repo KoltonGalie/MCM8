@@ -25,7 +25,7 @@ main{min-height:0;display:grid;grid-template-columns:230px minmax(0,1fr)}
 aside{overflow:auto;background:var(--panel);border-right:1px solid var(--edge);padding:12px}
 details{margin-bottom:16px}summary{font-weight:650;margin-bottom:8px}
 .layers{display:grid;gap:5px}.layers label{display:flex;align-items:center;gap:5px}
-#players,#changes,#landmarkChanges{list-style:none;margin:6px 0;padding:0;display:grid;gap:5px}
+#players,#changes,#dailySnapshots,#landmarkChanges{list-style:none;margin:6px 0;padding:0;display:grid;gap:5px}
 .row{display:flex;align-items:center;gap:6px;justify-content:space-between}
 .row button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map{position:relative;min-height:0;isolation:isolate;background:radial-gradient(ellipse at center,#203037,#152127)}
@@ -84,10 +84,12 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
         <label><input id="compare" type="checkbox"> Compare snapshots</label>
         <div id="compareTools" hidden>
           <label>Compare with <input id="compareAt" type="datetime-local" step="1"></label>
+          <p id="compareLabel" hidden></p>
           <button id="compareHere">Use selected time</button>
           <p id="changeLegend">Gold marks changes, blue marks terrain only in the selected snapshot, and purple marks terrain only in the comparison.</p>
         </div>
         <details open><summary>Terrain changes here</summary><ul id="changes"></ul></details>
+        <details id="dailyPanel" open hidden><summary>Daily snapshots (UTC)</summary><ul id="dailySnapshots"></ul></details>
         <details open><summary>Landmark changes here</summary><ul id="landmarkChanges"></ul></details>
       </div>
       <p id="historyState" role="status"></p>

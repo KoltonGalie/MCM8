@@ -5,6 +5,19 @@
 
 ## MCM8 fork
 
+### Daily terrain history 0.3.1
+
+By default the terrain archive keeps detail through UTC day age 30 and
+one daily snapshot at ages 31–90. The existing private API exposes daily
+timestamps for playback and comparison. Daily indexes reference verified
+terrain payloads and carry forward unchanged chunks.
+
+Regression tests cover UTC midnight and no-change days, interrupted
+compaction and cap eviction, and checkpoint reconstruction after pruning.
+A NeoForge staging server reopened v0.3.0 terrain files, recovered from a
+simulated post-publication interruption on restart, and continued to deny
+anonymous access. The browser played and compared daily snapshots.
+
 ### World map 0.3.0
 
 The dedicated server map provides 2D and Angled views, operator-managed

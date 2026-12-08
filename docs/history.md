@@ -2789,3 +2789,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Separated online counts from player locations. Verified opt-in, dimension changes, opt-out, and logout with a connected NeoForge client.
 - Added biome colors for headless rendering and lower-detail tiles. Captured saved terrain revisions and landmark events on a bounded background worker.
 - Verified terrain and landmark history after staging restart, time-based pruning, private HTTP access, and browser comparison in both map styles.
+
+## 2026-12-07 — Daily terrain rollups
+
+- Added UTC end-of-day terrain snapshots for the older archive window, including days without terrain changes. Reused the last saved tile state of each changed chunk and carried existing terrain forward.
+- Verified rollup indexes before publishing them atomically. Tested cleanup after interrupted compaction and retention, and enforced one disk cap without dropping checkpoints still referenced by listed snapshots.
+- Checked migration, playback, comparison, and the private history API against v0.3.0 terrain files on a dedicated NeoForge staging server.
