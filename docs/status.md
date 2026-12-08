@@ -5,6 +5,16 @@
 
 ## MCM8 fork
 
+### First-join recovery 0.3.3
+
+The consent and progress screens draw their text after the background.
+If the restarted client cannot reconnect, **Close and restore** runs rollback
+after the game process exits, so active mod config watchers cannot recreate
+removed files. A fresh Prism client on Windows verified the exact 26-file
+pack over public staging, an automatic relaunch and reconnect, and a second
+join without downloads or another restart. A forced reconnect failure returned
+the profile to its previous files with no empty Simple RPC config left behind.
+
 ### First-join pack sync 0.3.2
 
 The standard first-join policy includes Simple RPC, SDRP, and FancyMenu

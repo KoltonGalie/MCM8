@@ -27,6 +27,7 @@ public final class PackJoin {
     private static String lastNotice = "";
     private static String resuming;
     private static int resumeTicks;
+    private static boolean restoring;
     private static final String RESUME = "modreloader/pack/resume.txt";
     private record Endpoint(URI uri, boolean configured) {}
 
@@ -34,6 +35,10 @@ public final class PackJoin {
 
     public static boolean begin(Screen parent, Minecraft mc, ServerAddress address, ServerData data, boolean quickPlay) {
         if (bypass || data.isLan() || data.isRealm()) return false;
+        if (restoring) {
+            error(mc, parent, "Close Minecraft to finish restoring the previous pack.");
+            return true;
+        }
         Endpoint resolved;
         try { resolved = endpoint(mc, address); } catch (IOException | IllegalArgumentException failure) {
             error(mc, parent, failure.getMessage());
@@ -170,7 +175,7 @@ public final class PackJoin {
                         connect(mc.screen, mc, ServerAddress.parseString(address),
                                 new ServerData(address, address, ServerData.Type.OTHER), false);
                     } else {
-                        tx.rollback();
+                        restoreAfterExit(mc, mc.screen);
                     }
                 }
             } catch (IOException | RuntimeException failure) {
@@ -184,14 +189,13 @@ public final class PackJoin {
                     || ++resumeTicks > 1200) {
                 resuming = null;
                 Screen parent = mc.screen;
+                if (!joined) {
+                    restoreAfterExit(mc, parent);
+                    return;
+                }
                 Thread.startVirtualThread(() -> {
                     try {
-                        var tx = new PackTransaction(mc.gameDirectory.toPath());
-                        if (joined) tx.finish();
-                        else {
-                            tx.rollback();
-                            mc.execute(() -> error(mc, parent, "Could not rejoin. Previous pack files restored. Relaunch to reload them."));
-                        }
+                        new PackTransaction(mc.gameDirectory.toPath()).finish();
                     } catch (IOException failure) {
                         mc.execute(() -> error(mc, parent, "Pack recovery needed: " + failure.getMessage()));
                     }
@@ -238,6 +242,24 @@ public final class PackJoin {
         return new Endpoint(PackManifest.https("https://" + host + "/.well-known/mcm8/" + address.getPort() + ".json"), false);
     }
 
+    private static void restoreAfterExit(Minecraft mc, Screen parent) {
+        restoring = true;
+        Thread.startVirtualThread(() -> {
+            try {
+                PackRollbackWorker.start(mc.gameDirectory.toPath());
+                mc.execute(() -> mc.setScreen(new ConfirmScreen(close -> {
+                    if (close) mc.stop();
+                    else mc.setScreen(parent);
+                }, Component.literal("Could not rejoin"),
+                        Component.literal("Close Minecraft to restore the previous pack after the game exits."),
+                        Component.literal("Close and restore"), Component.literal("See connection screen"))));
+            } catch (IOException | RuntimeException failure) {
+                ModReloader.LOGGER.warn("[MCM8] Cannot schedule pack recovery", failure);
+                mc.execute(() -> error(mc, parent, "Pack recovery needed. The backup and transaction journal were kept."));
+            }
+        });
+    }
+
     private static void connect(Screen parent, Minecraft mc, ServerAddress addr, ServerData data, boolean quickPlay) {
         bypass = true;
         try { ConnectScreen.startConnecting(parent, mc, addr, data, quickPlay, null); }
@@ -265,9 +287,8 @@ public final class PackJoin {
 
         @Override
         public void render(GuiGraphics gui, int x, int y, float tick) {
-            renderBackground(gui, x, y, tick);
-            gui.drawCenteredString(font, message, width / 2, height / 2, -1);
             super.render(gui, x, y, tick);
+            gui.drawCenteredString(font, message, width / 2, height / 2, -1);
         }
     }
 }

@@ -50,7 +50,6 @@ class PrismRelaunchTest {
         Path ready = root.resolve("ready");
         Path resume = root.resolve("resume");
         Path dispatched = root.resolve("dispatched");
-        Path log = root.resolve("worker.log");
         Process parent = new ProcessBuilder(java, "-cp", testClasses.toString(), Probe.class.getName()).start();
         Process worker = null;
         try {
@@ -58,15 +57,15 @@ class PrismRelaunchTest {
                     PrismRestartWorker.class.getName(), Long.toString(parent.pid()), ready.toString(), resume.toString(),
                     java, "-cp", testClasses.toString(), Probe.class.getName(), dispatched.toString(),
                     "NeoLive Testing"));
-            worker = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            worker = new ProcessBuilder(command).redirectErrorStream(true).start();
             awaitFile(ready);
             assertFalse(Files.exists(dispatched));
             assertFalse(Files.exists(resume));
             parent.destroy();
             assertTrue(parent.waitFor(5, TimeUnit.SECONDS));
             assertTrue(worker.waitFor(10, TimeUnit.SECONDS));
-            assertEquals(0, worker.exitValue(), Files.readString(log));
             awaitFile(dispatched);
+            assertEquals(0, worker.exitValue(), new String(worker.getInputStream().readAllBytes()));
             assertEquals("NeoLive Testing", Files.readString(dispatched));
             assertEquals("prism", Files.readString(resume));
         } finally {

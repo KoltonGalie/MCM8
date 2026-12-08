@@ -9,6 +9,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -100,6 +101,56 @@ class PackSecurityTest {
         assertEquals("old", Files.readString(managed));
         assertEquals("leave alone", Files.readString(unrelated));
         assertEquals(previous, tx.state());
+    }
+
+    @Test
+    void reconnectRecoveryWaitsUntilTheGameStopsWritingConfigs(@TempDir Path root) throws Exception {
+        String target = "config/simple-rpc/simple-rpc.toml";
+        var transaction = new PackTransaction(root);
+        Path config = transaction.safe(target);
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, "managed config");
+        Path journal = transaction.safe("modreloader/pack/pending.json");
+        Files.writeString(journal, JSON.toJson(java.util.Map.of("state", PackTransaction.State.empty(), "changes",
+                List.of(java.util.Map.of("target", target, "next", PackHttp.hash(config))))));
+
+        Path driver = root.resolve("RecoveryDriver.java");
+        Files.writeString(driver, """
+                import dev.modreloader.pack.PackRollbackWorker;
+                import java.nio.file.*;
+                class RecoveryDriver {
+                    public static void main(String[] args) throws Exception {
+                        Path root = Path.of(args[0]);
+                        PackRollbackWorker.start(root);
+                        if (!Files.readString(root.resolve("config/simple-rpc/simple-rpc.toml")).equals("managed config"))
+                            throw new AssertionError("Rollback ran before the game exited");
+                        Files.writeString(root.resolve("watcher-finished"), "closed");
+                    }
+                }
+                """);
+        String classPath = Path.of(PackTransaction.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                + java.io.File.pathSeparator + Path.of(Gson.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path bin = Path.of(System.getProperty("java.home"), "bin");
+        Path java = Files.isRegularFile(bin.resolve("java.exe")) ? bin.resolve("java.exe") : bin.resolve("java");
+        var process = new ProcessBuilder(java.toString(), "-cp", classPath, driver.toString(), root.toString())
+                .redirectErrorStream(true).redirectOutput(root.resolve("driver.log").toFile()).start();
+        try {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue(), () -> readDiagnostic(root.resolve("driver.log")));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (Files.exists(journal) && System.nanoTime() < deadline) Thread.sleep(40);
+            assertTrue(Files.exists(root.resolve("watcher-finished")));
+            assertFalse(Files.exists(journal), () -> readDiagnostic(root.resolve("modreloader/pack/rollback-worker.log")));
+            assertFalse(Files.exists(config));
+            assertEquals(PackTransaction.State.empty(), transaction.state());
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static String readDiagnostic(Path path) {
+        try { return Files.readString(path); }
+        catch (IOException failure) { return failure.getMessage(); }
     }
 
     private static PackManifest.Entry entry(String kind, String target, String url, String hash, long size) {

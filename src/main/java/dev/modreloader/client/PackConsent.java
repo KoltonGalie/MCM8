@@ -73,7 +73,7 @@ final class PackConsent extends Screen {
     @Override public void onClose() { minecraft.setScreen(parent); }
 
     @Override public void render(GuiGraphics gui, int x, int y, float tick) {
-        renderBackground(gui, x, y, tick);
+        super.render(gui, x, y, tick);
         gui.drawCenteredString(font, title, width / 2, 12, -1);
         gui.drawCenteredString(font, "Only continue if you trust the people who run this server.", width / 2, 25, 0xffe090);
         gui.drawCenteredString(font, "Mods run code with Minecraft's permissions.", width / 2, 37, 0xffe090);
@@ -84,6 +84,5 @@ final class PackConsent extends Screen {
             gui.drawString(font, font.plainSubstrByWidth(line.label(), width - 24), 12, top, -1);
             gui.drawString(font, font.plainSubstrByWidth(line.detail(), width - 24), 12, top + 10, 0xaaaaaa);
         }
-        super.render(gui, x, y, tick);
     }
 }
