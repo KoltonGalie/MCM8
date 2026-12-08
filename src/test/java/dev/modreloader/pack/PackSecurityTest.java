@@ -43,6 +43,41 @@ class PackSecurityTest {
     }
 
     @Test
+    void acceptsPackBrandingOnAnEmptyClientButKeepsPlayerSettingsLocal(@TempDir Path root) throws IOException {
+        var tx = new PackTransaction(root);
+        String digest = "0".repeat(64);
+        String url = "https://minecraft.example/file";
+        for (String path : List.of("config/fancymenu/customization/goofy_sux_title.txt",
+                "config/fancymenu/assets/goofy_sux/window.icns", "config/simple-rpc/simple-rpc.toml",
+                "config/sdrp-common.json5")) {
+            var file = entry("config", path, url, digest, 3);
+            assertEquals(List.of(file), tx.changes(manifest(file), ORIGIN, false));
+        }
+        for (String path : List.of("config/simple-rpc/server-entries.toml", "config/fancymenu/options.icns",
+                "config/random/launcher-settings.json", "config/mcm8-sync-allowlist.txt")) {
+            var file = entry("config", path, url, digest, 3);
+            assertThrows(IOException.class, () -> tx.changes(manifest(file), ORIGIN, false));
+        }
+        for (String path : List.of("options.txt", "servers.dat", "shaderpacks/personal.zip", "resourcepacks/personal.zip"))
+            assertThrows(IOException.class, () -> manifest(entry("config", path, url, digest, 3)));
+    }
+
+    @Test
+    void acceptsLargePrismPacksAndEnforcesTheNewBudget() throws IOException {
+        var files = new java.util.ArrayList<PackManifest.Entry>();
+        for (int i = 0; i < 300; i++) {
+            files.add(new PackManifest.Entry("test-" + i, "required", "mods/test-" + i + ".jar",
+                    "https://minecraft.example/file", "0".repeat(64), 2 * 1024 * 1024, "1"));
+        }
+        assertEquals(300, parse(files).files().size());
+        for (int i = 300; i < 304; i++) {
+            files.add(new PackManifest.Entry("test-" + i, "required", "mods/test-" + i + ".jar",
+                    "https://minecraft.example/file", "0".repeat(64), PackManifest.MAX_MOD_SIZE, "1"));
+        }
+        assertThrows(IOException.class, () -> parse(files));
+    }
+
+    @Test
     void rollbackRestoresPreviousFilesAndLeavesUnrelatedMods(@TempDir Path root) throws IOException {
         Files.createDirectories(root.resolve("mods"));
         Path managed = root.resolve("mods/test.jar");
@@ -72,6 +107,10 @@ class PackSecurityTest {
     }
 
     private static PackManifest manifest(PackManifest.Entry entry) throws IOException {
-        return PackManifest.parse(JSON.toJson(new PackManifest(1, "test", List.of(entry))).getBytes(StandardCharsets.UTF_8));
+        return parse(List.of(entry));
+    }
+
+    private static PackManifest parse(List<PackManifest.Entry> files) throws IOException {
+        return PackManifest.parse(JSON.toJson(new PackManifest(1, "test", files)).getBytes(StandardCharsets.UTF_8));
     }
 }

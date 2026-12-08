@@ -8,8 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public record PackManifest(int schema, String revision, List<Entry> files) {
-    public static final int MAX_MANIFEST = 256 * 1024;
-    public static final long MAX_BATCH = 512L * 1024 * 1024;
+    public static final int MAX_MANIFEST = 1024 * 1024;
+    public static final int MAX_FILES = 1024;
+    public static final long MAX_BATCH = 1024L * 1024 * 1024;
+    public static final long MAX_MOD_SIZE = 128L * 1024 * 1024;
+    public static final long MAX_CONFIG_SIZE = 8L * 1024 * 1024;
     private static final Gson JSON = new Gson();
     private static final Set<String> CDNS = Set.of("cdn.modrinth.com", "edge.forgecdn.net",
             "mediafilez.forgecdn.net", "media.forgecdn.net");
@@ -24,8 +27,9 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
         try {
             PackManifest pack = JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), PackManifest.class);
             if (pack == null || pack.schema != 1 || pack.revision == null
-                    || !pack.revision.matches("[A-Za-z0-9_.-]{1,80}") || pack.files == null || pack.files.size() > 256)
+                    || !pack.revision.matches("[A-Za-z0-9_.-]{1,80}") || pack.files == null)
                 throw new IOException("Invalid MCM8 pack manifest.");
+            if (pack.files.size() > MAX_FILES) throw new IOException("Pack manifest exceeds the file count limit.");
             Set<String> ids = new HashSet<>();
             Set<String> targets = new HashSet<>();
             long total = 0;
@@ -35,9 +39,9 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                         || file.target == null || !validPath(file.target) || !targets.add(file.target.toLowerCase(Locale.ROOT))
                         || file.sha256 == null || !file.sha256.matches("[a-f0-9]{64}")
                         || file.version != null && (file.version.length() > 100 || file.version.chars().anyMatch(Character::isISOControl))
-                        || file.size <= 0 || file.size > 128L * 1024 * 1024)
+                        || file.size <= 0 || file.size > MAX_MOD_SIZE)
                     throw new IOException("Invalid or duplicate pack file.");
-                if (file.config() ? !file.target.startsWith("config/") || file.size > 8 * 1024 * 1024
+                if (file.config() ? !file.target.startsWith("config/") || file.size > MAX_CONFIG_SIZE
                         : !file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar"))
                     throw new IOException("Invalid target for " + file.id);
                 https(file.url);

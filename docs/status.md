@@ -5,6 +5,15 @@
 
 ## MCM8 fork
 
+### First-join pack sync 0.3.2
+
+The standard first-join policy includes Simple RPC, SDRP, and FancyMenu
+macOS icons. A manifest may contain up to 1,024 files and 1 GiB. An
+isolated Linux server served a staging manifest over HTTPS. The packaged
+client transaction verified tracked files, left personal options intact,
+and rolled back successfully. The final modpack still needs a clean
+client join test once its manifest is published on the target server.
+
 ### Daily terrain history 0.3.1
 
 By default the terrain archive keeps detail through UTC day age 30 and

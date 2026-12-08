@@ -11,6 +11,8 @@ public final class PackTransaction {
     private static final Gson JSON = new Gson();
     private static final Set<String> CONFIG_TYPES = Set.of("json", "json5", "toml", "cfg", "txt",
             "png", "jpg", "jpeg", "ogg", "webp");
+    private static final Set<String> DEFAULT_CONFIGS = Set.of("config/discordrpc.toml", "config/discordrpc.json",
+            "config/simple-rpc/simple-rpc.toml", "config/sdrp-common.json5");
     public record Owned(String id, String target, String sha256) {}
     public record State(String server, String revision, List<Owned> files, boolean trusted, boolean optional) {
         public static State empty() { return new State("", "", List.of(), false, false); }
@@ -97,8 +99,9 @@ public final class PackTransaction {
                 if (!action.previous().equals(hash(backup))) throw new IOException("Previous file backup failed verification.");
             }
         }
+        int fileNumber = 0;
         for (var entry : changed) {
-            progress.accept("Downloading " + entry.target());
+            progress.accept("Downloading " + ++fileNumber + "/" + changed.size() + " · " + entry.target());
             Path temporary = Files.createTempFile(work, "download-", ".part");
             try {
                 PackHttp.download(manifest.source(entry, source), entry, temporary);
@@ -174,12 +177,14 @@ public final class PackTransaction {
 
     private boolean configAllowed(String target) throws IOException {
         int dot = target.lastIndexOf('.');
-        if (dot < 0 || !CONFIG_TYPES.contains(target.substring(dot + 1).toLowerCase(Locale.ROOT))) return false;
+        String extension = dot < 0 ? "" : target.substring(dot + 1).toLowerCase(Locale.ROOT);
+        boolean fancyMenu = target.startsWith("config/fancymenu/");
+        boolean fancyIcon = target.startsWith("config/fancymenu/assets/") && extension.equals("icns");
+        if (!CONFIG_TYPES.contains(extension) && !fancyIcon) return false;
         for (String segment : target.toLowerCase(Locale.ROOT).split("/")) {
             if (segment.matches(".*(token|secret|credential|password|account|launcher|auth).*")) return false;
         }
-        if (target.startsWith("config/fancymenu/") || target.equals("config/discordrpc.toml")
-                || target.equals("config/discordrpc.json")) return true;
+        if (fancyMenu || DEFAULT_CONFIGS.contains(target)) return true;
         Path allow = safe("config/mcm8-sync-allowlist.txt");
         if (target.equals("config/mcm8-sync-allowlist.txt")) return false;
         return Files.isRegularFile(allow) && Files.size(allow) <= 16384 && Files.readAllLines(allow).contains(target);
@@ -195,7 +200,8 @@ public final class PackTransaction {
     }
 
     private static <T> T read(Path path, Class<T> type) throws IOException {
-        if (Files.size(path) > PackManifest.MAX_MANIFEST) throw new IOException("Local pack state exceeds its size limit.");
+        // The rollback journal may contain both the prior manifest's files and all new targets.
+        if (Files.size(path) > 2L * PackManifest.MAX_MANIFEST) throw new IOException("Local pack state exceeds its size limit.");
         try {
             T value = JSON.fromJson(Files.readString(path), type);
             if (value == null) throw new IOException("Missing pack state.");

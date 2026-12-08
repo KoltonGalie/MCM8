@@ -52,7 +52,7 @@ final class PackAdmin {
             long size = 0;
             var resolved = catalog.resolve(project);
             for (var file : resolved) {
-                if (file.size() <= 0 || file.size() > 128L * 1024 * 1024 || (size += file.size()) > PackManifest.MAX_BATCH)
+                if (file.size() <= 0 || file.size() > PackManifest.MAX_MOD_SIZE || (size += file.size()) > PackManifest.MAX_BATCH)
                     throw new IOException("The resolved pack exceeds the allowed size.");
                 Path jar = job.resolve(file.name());
                 catalog.download(file, jar);

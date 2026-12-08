@@ -16,6 +16,8 @@ Use `map.access=off` for pack sync only, `public` to share the map, or `password
 
 Put a reverse proxy with a valid HTTPS certificate in front of the loopback HTTP listener. Keep Minecraft authentication enabled. Do not publish the internal HTTP port. For a Minecraft address of `play.example.net:25565`, proxy `https://play.example.net/.well-known/mcm8/25565.json` to the same path on the internal listener. Proxy `https://play.example.net/map/` and its subpaths to the same paths internally. Preserve the prefix and the Authorization header when using the built-in map password. For administrator-hosted pack files, use a separate read-only route on the same HTTPS origin. Never expose the server's instance or configuration directory as a web root.
 
+The discovery URL uses the Minecraft port the player enters. The loopback web handler uses the dedicated server's configured Minecraft port. If Docker or port forwarding makes those ports different, rewrite the public discovery path to the internal one in the proxy.
+
 Clients can explicitly configure a separate HTTPS endpoint in their local `config/mcm8-pack-endpoints.properties` if the Minecraft host and web host differ. Escape the colon in the key:
 
 ```properties
@@ -46,7 +48,9 @@ Set `config/mcm8-pack.json` on the dedicated server. Update the `revision` whene
 
 Kinds are `required`, `recommended`, `client`, and `config`. Use the NeoForge mod ID for mod entries. Preserve the same ID across updates, even if the filename changes. Direct Modrinth and CurseForge CDN URLs and files on the manifest's HTTPS origin are accepted. Check the license before hosting a JAR. Create a dependency-resolved draft with the operator commands `/mcm8pack modrinth <project>` or `/mcm8pack curseforge <project-id>`. For CurseForge, supply the server environment variable `MCM8_CURSEFORGE_API_KEY`. Review draft entries and their scope before activation. Draft commands never publish a manifest.
 
-Use `config/discordrpc.json`, `config/discordrpc.toml`, or an allowed asset or config under `config/fancymenu/` for the initial managed paths. Other files can be added by listing their exact paths in each player's existing local `config/mcm8-sync-allowlist.txt`. Provider-specific filenames vary. Review generated configurations and remove secrets before publishing. Configs apply at the next launch. Players must resolve a conflict if a managed file already exists with unrelated contents. Existing unrelated mods and configs are preserved. Use separate launcher instances for separate server-managed packs once a pack owns files in an instance.
+For a first-join setup, have players install MCM8 0.3.2 or later in a fresh Minecraft 1.21.1 NeoForge profile with the pack's required NeoForge version. They can join the normal Minecraft address and review the install prompt before MCM8 downloads anything. The versioned manifest is limited to 1,024 files and 1 GiB total. Individual JARs may be up to 128 MiB and individual config or asset files up to 8 MiB. The total covers the entire manifest, including recommended items.
+
+The standard managed paths include supported files under `config/fancymenu/`, macOS window icons under `config/fancymenu/assets/`, `config/simple-rpc/simple-rpc.toml`, `config/sdrp-common.json5`, `config/discordrpc.json`, and `config/discordrpc.toml`. Include the assets referenced by a FancyMenu layout or options file at the exact paths they expect. Other config paths require a local client allowlist entry in `config/mcm8-sync-allowlist.txt`. Review configurations for secrets before publishing. Configs apply at the next launch. Players must resolve a conflict if a managed file already exists with unrelated contents. Existing unrelated mods and configs are preserved. Use separate launcher instances for separate server-managed packs once a pack owns files in an instance.
 
 ## Trust and recovery
 

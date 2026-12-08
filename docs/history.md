@@ -2795,3 +2795,8 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Added UTC end-of-day terrain snapshots for the older archive window, including days without terrain changes. Reused the last saved tile state of each changed chunk and carried existing terrain forward.
 - Verified rollup indexes before publishing them atomically. Tested cleanup after interrupted compaction and retention, and enforced one disk cap without dropping checkpoints still referenced by listed snapshots.
 - Checked migration, playback, comparison, and the private history API against v0.3.0 terrain files on a dedicated NeoForge staging server.
+
+## 2026-12-07 — First-join branding and larger packs
+
+- Allowed the exact Simple RPC and SDRP config paths on a fresh client and accepted FancyMenu macOS window icons in its asset directory.
+- Increased bounded manifest capacity to 1,024 files and 1 GiB, added per-file progress, and verified staging and rollback from a dedicated Linux server over HTTPS.
