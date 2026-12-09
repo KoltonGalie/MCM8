@@ -39,7 +39,7 @@ public final class ClientBootstrap {
     private ClientBootstrap() {
     }
 
-    public static void install() {
+    public static void install(net.neoforged.bus.api.IEventBus modBus) {
         if (installed) {
             return;
         }
@@ -57,7 +57,7 @@ public final class ClientBootstrap {
         // single-player (they only ever worked on a dedicated server).
         ServerCommands.install();
         NeoForge.EVENT_BUS.addListener(ClientCommands::register);
-        MenuEntry.install();
+        MenuEntry.install(modBus);
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> tick());
         installDevEntry();
     }

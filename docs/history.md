@@ -2811,3 +2811,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 
 - Fixed a false catalog rejection when the running NeoForge loader accepts a compatibility alias. Genuine dependency errors now identify the requesting archive.
 - Verified the packaged JAR with JEI 19.76.1.484 and MezzConfig 0.7.3 in a running world, including an inventory search after reopening the save. All 172 automated tests passed.
+
+## 2026-12-09 — MCM8 0.3.9
+
+- Added an action review before catalog activation and an apply button for deferred files. Registered the dashboard shortcut under the MCM8 keybind category.
+- Ran `gradlew build prepareClientRun noFocusAgentJar --offline` on JDK 21. All 172 unit tests passed. A muted, isolated NeoForge 21.1.265 client exercised the release JAR from Browse in a running world. Later and Escape preserved the session, H reopened the dashboard and left chat alone, and JEI’s inventory search returned 15 diamond results after the save reopened.
+- Confirmed the full restart button launched a new JVM and reopened the same save with a staged mod loaded.

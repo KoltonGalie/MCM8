@@ -43,15 +43,14 @@ state. Live JAR replacement and full unload require a restart.
 ### Download and install in game
 
 Click the **Browse mods** icon at the top right of the title or pause menu.
-In a world, `/modreloader menu` opens the same dashboard.
+In a world, press **H** to open MCM8. Change **Open dashboard** under **Options → Controls → Key Binds → MCM8**. The command `/modreloader menu` also opens it.
 
-- **Browse** searches Modrinth and CurseForge as you type. **Activate now** retries a locally staged mod from the title screen or a private singleplayer world. Shared-session files show **Staged for session** until the coordinated update.
+- **Browse** searches Modrinth and CurseForge as you type. **Review install** retries a locally staged mod from the title screen or a private singleplayer world. Shared-session files show **Staged for session** until the coordinated update.
 - **Installed** lists mod IDs, versions, and live-switch state. **Turn off** checks eligibility in the background and explains any restriction. **Check updates** identifies the installed JAR by checksum on Modrinth and reports the latest matching release.
 - **Players** shows the current Minecraft roster, latency, and host-visible rollout readiness. Guests can review pending offers here.
 - **Activity** shows recent operations and the mods waiting for a restart. It also opens the local game log.
 
-The installer downloads, checks, and stages files in the background. It then
-chooses live activation, a world reopen, or a restart prompt. Drop a mod JAR
+The installer downloads, checks, and stages files in the background. The review lists the files and explains which action applies to this session. Choose **Activate now**, **Reload resources**, **Save and reopen**, or **Restart now** when offered. **Later** keeps the files staged for the next launch. Open the dashboard to apply them sooner. A changed session or a failed live activation can require a fresh decision. Drop a mod JAR
 onto the dashboard to queue it for review, or open
 **Local JARs** for files already on disk. The commands below remain available.
 

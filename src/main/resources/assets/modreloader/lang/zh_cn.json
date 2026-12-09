@@ -1,4 +1,6 @@
 {
+  "key.categories.modreloader": "MCM8",
+  "key.modreloader.dashboard": "打开控制面板",
   "modreloader.gui.env": "JVM：%s · JBR 增强：%s",
   "modreloader.gui.new_mods.title": "发现新模组",
   "modreloader.gui.new_mods.empty": "没有待处理的新模组",

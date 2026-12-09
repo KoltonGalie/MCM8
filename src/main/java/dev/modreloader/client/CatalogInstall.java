@@ -13,7 +13,6 @@ import dev.modreloader.inspect.ModInspection;
 import dev.modreloader.inspect.ModInspector;
 import dev.modreloader.launch.Relauncher;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -30,6 +29,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -41,10 +41,13 @@ import java.util.function.Consumer;
 /** Prepares verified installs in the background and applies eligible changes on the game thread. */
 final class CatalogInstall {
     private static final AtomicBoolean BUSY = new AtomicBoolean();
-    private static final Set<Path> PENDING_RESTART = new LinkedHashSet<>();
+    private static volatile String workProgress = "";
+    private static final Map<Path, String> PENDING_RESTART = new LinkedHashMap<>();
     private static final Set<Path> PENDING_SESSION = new LinkedHashSet<>();
+    private record Staged(Candidate candidate, boolean reused) {}
+    private static final Map<Path, Staged> READY = new LinkedHashMap<>();
+    private static Plan deferredPlan;
     private static boolean restarting;
-    private static String restartReason = "";
     private static String restartWorld = "";
     private static LiveBatch liveBatch;
     private static LiveBatch returningToWorld;
@@ -60,7 +63,7 @@ final class CatalogInstall {
 
     private record Candidate(InstallFiles.Download download, ModInspection inspection, String startupReason,
                              boolean worldReload, boolean languageProvider, boolean stockAccess,
-                             String loadedAccessTarget) {
+                             String loadedAccessTarget, boolean resourceReload, String sha512) {
         boolean startupOnly() {
             return startupReason != null;
         }
@@ -104,6 +107,8 @@ final class CatalogInstall {
         if (restarting || !BUSY.compareAndSet(false, true)) return false;
         Minecraft minecraft = Minecraft.getInstance();
         Session session = Session.capture(minecraft);
+        Screen owner = minecraft.screen;
+        workProgress = "Resolving release and dependencies…";
         Path gameDir = minecraft.gameDirectory.toPath();
         Thread.startVirtualThread(() -> {
             List<Path> downloads = new ArrayList<>();
@@ -124,9 +129,11 @@ final class CatalogInstall {
                     Path temp = workspace.resolve(file.name());
                     if (downloads.contains(temp)) throw new IOException("The batch contains duplicate JAR filenames.");
                     downloads.add(temp);
+                    workProgress = "Downloading " + downloads.size() + " / " + resolved.size() + " · " + file.name();
                     catalog.download(file, temp);
                     fetched.add(new InstallFiles.Download(temp, file.name()));
                 }
+                workProgress = "Checking compatibility…";
                 Prepared prepared = prepare(fetched, pinned);
                 if ((!stageOnly || pinned) && !minecraft.submit(() -> Session.capture(minecraft).equals(session))
                         .get(10, TimeUnit.SECONDS)) {
@@ -138,9 +145,9 @@ final class CatalogInstall {
                     BUSY.set(false);
                     revision++;
                     try {
-                        activate(minecraft, session, installed, stageOnly, pinned, success, failure);
+                        activate(minecraft, session, installed, stageOnly, pinned, owner, success, failure);
                     } catch (RuntimeException | LinkageError e) {
-                        PENDING_RESTART.addAll(installed.paths());
+                        installed.paths().forEach(path -> PENDING_RESTART.putIfAbsent(path, ""));
                         failure.accept(Component.literal("JARs staged. " + e.getMessage()));
                         ModReloader.LOGGER.debug("[MCM8] Catalog activation failed", e);
                     }
@@ -211,7 +218,8 @@ final class CatalogInstall {
                     !languageProvider && hasMods && (inspection.registry()
                             || InstallFiles.needsWorldReload(download.staged())), languageProvider,
                     stockAccess, inspection.accessTransformers() && !stockAccess
-                            ? StockAccess.loadedTarget(download.staged()) : null));
+                            ? StockAccess.loadedTarget(download.staged()) : null,
+                    hasMods && hasClientAssets(download.staged()), CatalogInventory.sha512(download.staged())));
         }
         for (Candidate candidate : candidates) {
             for (ModInspection.Dependency dependency : candidate.inspection().dependencies()) {
@@ -225,15 +233,27 @@ final class CatalogInstall {
         return new Prepared(List.copyOf(candidates), targets, Set.copyOf(matchedStaged));
     }
 
+    private static boolean hasClientAssets(Path jar) throws IOException {
+        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+            if (zip.stream().anyMatch(entry -> entry.getName().startsWith("assets/"))) return true;
+            if (zip.getEntry(dev.modreloader.hotadd.JarInJar.METADATA_PATH) == null) return false;
+        }
+        for (var nested : dev.modreloader.hotadd.JarInJar.extract(jar).nested()) {
+            if (!nested.declaresMod()) continue;
+            try (var zip = new java.util.zip.ZipFile(nested.file().toFile())) {
+                if (zip.stream().anyMatch(entry -> entry.getName().startsWith("assets/"))) return true;
+            }
+        }
+        return false;
+    }
+
     private static Prepared publish(Prepared prepared, boolean stageOnly, Session session) throws IOException {
         List<Candidate> candidates = prepared.candidates();
         boolean clientOnly = candidates.stream().allMatch(candidate -> candidate.inspection().clientSideOnly());
-        boolean startupOnly = candidates.stream().anyMatch(Candidate::startupOnly);
-        if (!stageOnly && session.connected() && !clientOnly && !startupOnly) {
-            throw new IOException("This change needs the host and players to install the same batch. "
-                    + "Use stage to download it for a coordinated restart.");
+        if (!stageOnly && session.connected() && !clientOnly && candidates.stream().noneMatch(Candidate::startupOnly)) {
+            throw new IOException("The host and players need matching versions. Ask the host to share the install, "
+                    + "or use /modreloader stage to prepare it for a coordinated restart.");
         }
-
         Path mods = FMLPaths.MODSDIR.get().toAbsolutePath().normalize();
         List<InstallFiles.Download> downloads = new ArrayList<>();
         for (Candidate candidate : candidates) {
@@ -256,15 +276,17 @@ final class CatalogInstall {
     }
 
     private static void activate(Minecraft minecraft, Session session, Prepared installed, boolean stageOnly,
-                                 boolean pinned, Consumer<Component> success, Consumer<Component> failure) {
+                                 boolean pinned, Screen owner, Consumer<Component> success, Consumer<Component> failure) {
         List<Path> paths = installed.paths();
         if ((!stageOnly || pinned) && !Session.capture(minecraft).equals(session)) {
-            if (!pinned) PENDING_RESTART.addAll(paths);
+            if (!pinned) paths.forEach(path -> PENDING_RESTART.putIfAbsent(path, ""));
             failure.accept(Component.literal("JARs staged. The world or server changed during installation."));
             return;
         }
         if (stageOnly) {
-            (pinned ? PENDING_SESSION : PENDING_RESTART).addAll(paths);
+            READY.keySet().removeAll(paths);
+            if (pinned) PENDING_SESSION.addAll(paths);
+            else paths.forEach(path -> PENDING_RESTART.putIfAbsent(path, ""));
             success.accept(Component.literal(pinned ? "The matching catalog files are ready for the next launch."
                     : "Installed " + paths.size() + " JAR(s) for the next client launch."));
             return;
@@ -274,20 +296,170 @@ final class CatalogInstall {
             return;
         }
 
-        String restartReason = liveBlocker(installed.candidates(), session.connected());
-        if (restartReason != null) {
-            queueRestart(minecraft, paths, restartReason, success, failure);
+        String blocker = liveBlocker(installed.candidates(), session.connected());
+        if (blocker != null) {
+            stageRestart(paths, blocker, "", success);
+            if (minecraft.screen == owner) promptRestart(minecraft, success, failure);
             return;
         }
-
-        boolean reopen = session.server() != null && installed.candidates().stream().anyMatch(Candidate::worldReload);
-        String world = reopen ? worldName(session.server()) : "";
-        if (reopen) {
-            if (minecraft.level != null) minecraft.level.disconnect();
-            minecraft.disconnect(new TitleScreen());
+        for (int i = 0; i < paths.size(); i++) {
+            Path path = paths.get(i);
+            PENDING_RESTART.remove(path);
+            READY.putIfAbsent(path, new Staged(installed.candidates().get(i), installed.reused().contains(path)));
         }
-        BUSY.set(true);
-        liveBatch = new LiveBatch(Session.capture(minecraft), paths, installed.reused(), 0, ClientResourcePacks.reloadFailures(), world, success, failure);
+        revision++;
+        if (minecraft.screen == owner) {
+            review(minecraft, success, failure);
+        } else {
+            success.accept(Component.literal("Download ready. Open MCM8 to review and apply your changes."));
+        }
+    }
+
+    private enum Action {
+        LIVE("Activate mods", "Activate now"),
+        RESOURCES("Reload game resources", "Reload resources"),
+        WORLD("Reopen your world", "Save and reopen"),
+        RESTART("Restart Minecraft", "Restart now");
+
+        final String title;
+        final String button;
+
+        Action(String title, String button) {
+            this.title = title;
+            this.button = button;
+        }
+    }
+
+    private record Plan(Action action, String detail, Session session, Map<Path, Staged> files) {}
+
+    private static Plan plan(Minecraft minecraft) {
+        Session session = Session.capture(minecraft);
+        List<Candidate> candidates = READY.values().stream().map(Staged::candidate).toList();
+        String reason = liveBlocker(candidates, session.connected());
+        Action action;
+        String detail;
+        if (reason != null) {
+            action = Action.RESTART;
+            detail = restartDetails(session, reason);
+        } else if (session.server() != null && candidates.stream().anyMatch(Candidate::worldReload)) {
+            action = Action.WORLD;
+            detail = "MCM8 will save and close “" + session.server().getWorldData().getLevelName()
+                    + "”, activate the files, then reopen the same world. Minecraft stays open.";
+        } else if (candidates.stream().anyMatch(Candidate::resourceReload)) {
+            action = Action.RESOURCES;
+            detail = "MCM8 will activate the files and refresh game resources such as textures and translations."
+                    + (minecraft.level == null ? " Minecraft stays open." : " You stay in your world.");
+        } else {
+            action = Action.LIVE;
+            detail = "MCM8 will activate the files in this session."
+                    + (minecraft.level == null ? "" : " You stay in your world.")
+                    + " If a mod registers a resource reload listener, Minecraft can briefly refresh its resources.";
+        }
+        return new Plan(action, detail, session, new LinkedHashMap<>(READY));
+    }
+
+    private static String restartDetails(Session session, String reason) {
+        String effect = session.server() != null ? "MCM8 will save your world, restart Minecraft and reopen the save."
+                : "MCM8 will restart Minecraft to load the staged files.";
+        if (session.connected()) effect += " This ends the current multiplayer session.";
+        return reason.isBlank() ? effect : effect + "\n\n" + reason;
+    }
+
+    static boolean hasReady() { return !READY.isEmpty(); }
+
+    static Set<Path> readyPaths() { return Set.copyOf(READY.keySet()); }
+
+    static String pendingButton(Minecraft minecraft) {
+        return hasReady() ? plan(minecraft).action().button : "Restart now";
+    }
+
+    static void applyPending(Minecraft minecraft, Consumer<Component> success, Consumer<Component> failure) {
+        if (isBusy()) return;
+        if (deferredPlan != null && deferredPlan.equals(plan(minecraft))) {
+            verifyAndApply(minecraft, deferredPlan, success, failure);
+        } else {
+            review(minecraft, success, failure);
+        }
+    }
+
+    static void review(Minecraft minecraft, Consumer<Component> success, Consumer<Component> failure) {
+        if (isBusy()) return;
+        if (!hasReady()) {
+            promptRestart(minecraft, success, failure);
+            return;
+        }
+        Plan plan = plan(minecraft);
+        Screen previous = minecraft.screen;
+        Set<Path> files = new LinkedHashSet<>(plan.files().keySet());
+        if (plan.action() == Action.RESTART) files.addAll(PENDING_RESTART.keySet());
+        Runnable later = () -> {
+            deferredPlan = plan;
+            minecraft.setScreen(previous);
+            success.accept(Component.literal("Changes deferred. Open MCM8 to apply them, or start Minecraft normally."));
+        };
+        String details = plan.detail() + "\n\nLater keeps the files for your next launch. You can also apply them from MCM8."
+                + fileList(files);
+        minecraft.setScreen(new InstallReviewScreen(plan.action().title, details, plan.action().button, "Later", () -> {
+            minecraft.setScreen(previous);
+            verifyAndApply(minecraft, plan, success, failure);
+        }, later, later));
+    }
+
+    private static String fileList(Set<Path> paths) {
+        return "\n\n" + paths.size() + (paths.size() == 1 ? " staged file" : " staged files") + "\n"
+                + String.join("\n", paths.stream().map(path -> path.getFileName().toString()).toList());
+    }
+
+    private static void verifyAndApply(Minecraft minecraft, Plan approved, Consumer<Component> success,
+                                       Consumer<Component> failure) {
+        if (restarting || !BUSY.compareAndSet(false, true)) return;
+        workProgress = "Verifying staged files…";
+        Thread.startVirtualThread(() -> {
+            try {
+                for (var entry : approved.files().entrySet()) {
+                    Path path = entry.getKey();
+                    if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                            || !CatalogInventory.sha512(path).equals(entry.getValue().candidate().sha512())) {
+                        throw new IOException(path.getFileName() + " changed after download. Restore the verified file before applying.");
+                    }
+                }
+                minecraft.execute(() -> {
+                    BUSY.set(false);
+                    if (!approved.equals(plan(minecraft))) {
+                        review(minecraft, success, failure);
+                        return;
+                    }
+                    deferredPlan = null;
+                    if (approved.action() == Action.RESTART) {
+                        var server = approved.session().server();
+                        restartNow(minecraft, server == null ? restartWorld : worldName(server),
+                                server != null && EssentialSession.isHosting(), success, failure);
+                        return;
+                    }
+                    // Keep providers ahead of their consumers when merging several deferred installs.
+                    List<Path> paths = approved.files().entrySet().stream()
+                            .sorted(java.util.Comparator.comparing(entry -> !entry.getValue().candidate().languageProvider()))
+                            .map(Map.Entry::getKey).toList();
+                    Set<Path> reused = new HashSet<>();
+                    approved.files().forEach((path, staged) -> { if (staged.reused()) reused.add(path); });
+                    String world = approved.action() == Action.WORLD ? worldName(approved.session().server()) : "";
+                    if (!world.isEmpty()) {
+                        minecraft.level.disconnect();
+                        minecraft.disconnect(new TitleScreen());
+                    }
+                    READY.keySet().removeAll(paths);
+                    revision++;
+                    BUSY.set(true);
+                    liveBatch = new LiveBatch(Session.capture(minecraft), paths, reused, 0,
+                            ClientResourcePacks.reloadFailures(), world, success, failure);
+                });
+            } catch (IOException | RuntimeException ex) {
+                minecraft.execute(() -> {
+                    BUSY.set(false);
+                    failure.accept(Component.literal("Could not apply staged changes. " + ex.getMessage()));
+                });
+            }
+        });
     }
 
     private static String liveBlocker(List<Candidate> candidates, boolean connected) {
@@ -299,6 +471,9 @@ final class CatalogInstall {
         for (Candidate candidate : candidates) {
             String file = candidate.download().filename();
             if (candidate.startupOnly()) return file + " " + candidate.startupReason();
+            if (connected && !candidate.inspection().clientSideOnly()) {
+                return "The host and players need matching versions. Confirm the server has these mods before rejoining.";
+            }
             if (candidate.languageProvider()) continue;
             if (connected && candidate.worldReload()) return file + " needs the shared world reloaded.";
             boolean eligibleAccess = lateAccess || candidate.stockAccess();
@@ -323,12 +498,17 @@ final class CatalogInstall {
     static String progress() {
         if (returningToWorld != null) return "Reopening your world…";
         LiveBatch batch = liveBatch;
+        if (batch != null && ClientResourcePacks.reloadInProgress()) return "Reloading game resources…";
         if (batch != null) return "Activating " + Math.min(batch.applied() + 1, batch.paths().size())
                 + " / " + batch.paths().size();
-        return BUSY.get() ? "Preparing install…" : restarting ? "Restarting Minecraft…" : "";
+        return BUSY.get() ? workProgress : restarting ? "Restarting Minecraft…" : "";
     }
 
     static void tick(Minecraft minecraft) {
+        if (deferredPlan != null && (minecraft.getConnection() != deferredPlan.session().connection()
+                || minecraft.getSingleplayerServer() != deferredPlan.session().server())) {
+            deferredPlan = null;
+        }
         if (returningToWorld != null) {
             LiveBatch batch = returningToWorld;
             if (minecraft.player != null && minecraft.level != null && minecraft.getOverlay() == null
@@ -402,6 +582,7 @@ final class CatalogInstall {
             return;
         }
 
+        workProgress = "Cleaning up unapplied files…";
         Thread.startVirtualThread(() -> {
             List<String> locked = new ArrayList<>();
             List<Path> deleted = new ArrayList<>();
@@ -512,15 +693,18 @@ final class CatalogInstall {
 
     private static void queueRestart(Minecraft minecraft, List<Path> paths, String reason, String world,
                                      Runnable later, Consumer<Component> success, Consumer<Component> failure) {
-        PENDING_RESTART.addAll(paths);
+        stageRestart(paths, reason, world, success);
+        promptRestart(minecraft, later, success, failure);
+    }
+
+    private static void stageRestart(List<Path> paths, String reason, String world, Consumer<Component> success) {
+        READY.keySet().removeAll(paths);
+        paths.forEach(path -> PENDING_RESTART.put(path, reason.strip()));
         revision++;
         ModReloader.LOGGER.info("[MCM8] Restart needed for {}: {}",
                 paths.stream().map(Path::getFileName).toList(), reason);
-        String summary = reason.replaceAll("\\s+", " ").strip();
-        restartReason = summary.length() > 180 ? summary.substring(0, 177) + "…" : summary;
         restartWorld = world;
-        success.accept(Component.literal("Installed for next launch. " + reason));
-        promptRestart(minecraft, later, success, failure);
+        success.accept(Component.literal("Staged for the next launch. " + reason));
     }
 
     static boolean isBusy() { return BUSY.get() || restarting; }
@@ -530,10 +714,10 @@ final class CatalogInstall {
     }
 
     static Set<Path> pendingSessionPaths() { return Set.copyOf(PENDING_SESSION); }
-    static Set<Path> pendingRestartPaths() { return Set.copyOf(PENDING_RESTART); }
+    static Map<Path, String> pendingRestarts() { return Map.copyOf(PENDING_RESTART); }
 
     static List<String> pendingFiles() {
-        return PENDING_RESTART.stream().map(path -> path.getFileName().toString()).toList();
+        return PENDING_RESTART.keySet().stream().map(path -> path.getFileName().toString()).toList();
     }
 
     static void promptRestart(Minecraft minecraft, Consumer<Component> success, Consumer<Component> failure) {
@@ -545,29 +729,25 @@ final class CatalogInstall {
         if (BUSY.get() || restarting || !hasPendingRestart()) return;
         Screen previous = minecraft.screen;
         Session current = Session.capture(minecraft);
-        int count = PENDING_RESTART.size();
-        String details = count + (count == 1 ? " JAR will" : " JARs will") + " activate the next time Minecraft starts.";
-        if (!restartReason.isBlank()) details += "\n\n" + restartReason;
-        if (current.connected()) details += " Restarting will end your current multiplayer session.";
-        minecraft.setScreen(new ConfirmScreen(restart -> {
+        Set<Path> files = new LinkedHashSet<>(PENDING_RESTART.keySet());
+        files.addAll(READY.keySet());
+        String reasons = String.join("\n", PENDING_RESTART.values().stream().filter(reason -> !reason.isBlank()).distinct().toList());
+        String details = restartDetails(current, reasons) + fileList(files);
+        Runnable defer = () -> {
             minecraft.setScreen(previous);
-            if (restart) {
-                var server = minecraft.getSingleplayerServer();
-                restartNow(minecraft, server == null ? restartWorld : worldName(server),
-                        server != null && EssentialSession.isHosting(), success, failure);
-            } else {
-                success.accept(Component.literal("Restart deferred. You can keep playing and restart from MCM8."));
-                later.run();
+            success.accept(Component.literal("Restart deferred. Open MCM8 to restart when ready."));
+            later.run();
+        };
+        minecraft.setScreen(new InstallReviewScreen(Action.RESTART.title, details, Action.RESTART.button, "Later", () -> {
+            minecraft.setScreen(previous);
+            if (!Session.capture(minecraft).equals(current)) {
+                promptRestart(minecraft, later, success, failure);
+                return;
             }
-        }, Component.literal("Restart required"), Component.literal(details),
-                Component.literal("Restart now"), Component.literal("Restart later")) {
-            @Override
-            public void onClose() {
-                minecraft.setScreen(previous);
-                success.accept(Component.literal("Restart deferred. You can keep playing and restart from MCM8."));
-                later.run();
-            }
-        });
+            var server = minecraft.getSingleplayerServer();
+            restartNow(minecraft, server == null ? restartWorld : worldName(server),
+                    server != null && EssentialSession.isHosting(), success, failure);
+        }, defer, defer));
     }
 
     static void restartNow(Minecraft minecraft, String world, boolean essentialHost, Consumer<Component> success,

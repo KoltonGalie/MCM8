@@ -89,6 +89,7 @@ final class CatalogScreen extends Screen {
     private static final int BLUE = 0xFFA9CAFF;
 
     private final Screen parent;
+    private final boolean offerJava = !dev.modreloader.inspect.JbrSupport.available();
     private Tab tab = Tab.BROWSE;
     private ModCatalog.Provider provider = ModCatalog.Provider.MODRINTH;
     private List<ModCatalog.Project> projects = List.of();
@@ -144,14 +145,17 @@ final class CatalogScreen extends Screen {
         int right = layout.right();
         int top = layout.top();
         action("Close", right - 62, top + 8, 51, SECONDARY, this::onClose);
-        if (CatalogInstall.hasPendingRestart()) {
-            action("Restart pending", right - 168, top + 8, 100, SECONDARY, DashboardIcon.RESTART,
-                    () -> CatalogInstall.promptRestart(minecraft, message -> report(message, false),
-                            message -> report(message, true))).active = !working;
+        boolean pending = CatalogInstall.hasReady() || CatalogInstall.hasPendingRestart();
+        if (pending) {
+            action(CatalogInstall.pendingButton(minecraft), right - 174, top + 8, 106, PRIMARY,
+                    () -> CatalogInstall.applyPending(minecraft,
+                            ModActivity.forward("Install", false, message -> report(message, false)),
+                            ModActivity.forward("Install", true, message -> report(message, true))))
+                    .active = !CatalogInstall.isBusy();
         }
 
-        if (!dev.modreloader.inspect.JbrSupport.available()) {
-            int rightEdge = CatalogInstall.hasPendingRestart() ? right - 173 : right - 67;
+        if (offerJava) {
+            int rightEdge = pending ? right - 179 : right - 67;
             action("Set up Java", rightEdge - 72, top + 8, 72, SECONDARY,
                     () -> minecraft.setScreen(new dev.modreloader.ui.JbrSetupScreen(this, null))).active = !working;
         }
@@ -223,6 +227,10 @@ final class CatalogScreen extends Screen {
             action("Review install offer", x, y, Math.min(width, 154), PRIMARY, () -> SharedCatalog.review(this));
         } else if (tab == Tab.PLAYERS && !SharedCatalog.localProgress().isEmpty()) {
             action("Restart client", x, y, Math.min(width, 154), SECONDARY, SharedCatalog::restart);
+        } else if (tab == Tab.ACTIVITY && row != null && row.id().startsWith("pending-")) {
+            action("Restart now", x, y, Math.min(width, 154), PRIMARY, DashboardIcon.RESTART,
+                    () -> CatalogInstall.promptRestart(minecraft, text -> report(text, false), text -> report(text, true)))
+                    .active = !CatalogInstall.isBusy();
         } else if (tab == Tab.ACTIVITY) {
             Path log = minecraft.gameDirectory.toPath().resolve("logs/latest.log");
             action("Open game log", x, y, Math.min(width, 154), SECONDARY,
@@ -231,13 +239,21 @@ final class CatalogScreen extends Screen {
             boolean shared = hosted();
             var state = inventory.get(row.id());
             boolean missing = state == null;
+            boolean ready = state == CatalogInventory.Status.READY;
+            boolean restart = state == CatalogInventory.Status.RESTART;
             boolean retry = state == CatalogInventory.Status.PENDING && !shared && minecraft.getCurrentServer() == null;
-            String label = retry ? "Activate now" : missing ? shared ? "Install for session" : "Install" : row.badge();
+            String label = restart ? "Restart now" : ready ? CatalogInstall.pendingButton(minecraft)
+                    : retry ? "Review install" : missing ? (shared ? "Install for session" : "Install") : row.badge();
+            boolean actionable = missing || retry || ready || restart;
             int buttonWidth = shared && missing && !layout.wide() ? Math.min(154, (width - 5) / 2)
                     : Math.min(width, 154);
-            action(label, x, y, buttonWidth, missing || retry ? PRIMARY : SECONDARY,
-                    retry ? DashboardIcon.POWER : missing ? DashboardIcon.DOWNLOAD : DashboardIcon.CHECK,
-                    () -> install(row, shared, true)).active = (missing || retry) && !working && !searching;
+            action(label, x, y, buttonWidth, actionable ? PRIMARY : SECONDARY,
+                    restart ? DashboardIcon.RESTART : retry || ready ? DashboardIcon.POWER : missing ? DashboardIcon.DOWNLOAD : DashboardIcon.CHECK,
+                    () -> {
+                        if (restart) CatalogInstall.promptRestart(minecraft, text -> report(text, false), text -> report(text, true));
+                        else if (ready) CatalogInstall.applyPending(minecraft, text -> report(text, false), text -> report(text, true));
+                        else install(row, shared, true);
+                    }).active = actionable && !working && !searching && !CatalogInstall.isBusy();
             if (shared && missing) {
                 action("Stage for session", layout.wide() ? x : x + buttonWidth + 5,
                         layout.wide() ? y - 24 : y, buttonWidth, SECONDARY, DashboardIcon.CLOCK,
@@ -263,8 +279,9 @@ final class CatalogScreen extends Screen {
             case BROWSE -> projects.stream().map(project -> {
                 var status = inventory.get(project.id());
                 String badge = status == CatalogInventory.Status.INSTALLED ? "Installed"
+                        : status == CatalogInventory.Status.READY ? "Ready to apply"
                         : status == CatalogInventory.Status.SESSION_PENDING ? "Staged for session"
-                        : status == CatalogInventory.Status.PENDING ? "Pending restart" : "";
+                        : status == CatalogInventory.Status.PENDING || status == CatalogInventory.Status.RESTART ? "Pending restart" : "";
                 int color = status == CatalogInventory.Status.INSTALLED ? TEAL
                         : status != null ? AMBER : BLUE;
                 String description = project.description().isBlank() ? providerName() + " / " + project.slug()
@@ -288,9 +305,12 @@ final class CatalogScreen extends Screen {
                         }).toList();
             }
             case PLAYERS -> playerRows();
-            case ACTIVITY -> java.util.stream.Stream.concat(CatalogInstall.pendingFiles().stream()
+            case ACTIVITY -> java.util.stream.Stream.concat(java.util.stream.Stream.concat(
+                    CatalogInstall.readyPaths().stream().map(path -> new Row("ready-" + path, path.getFileName().toString(),
+                            "Apply from the dashboard or at the next launch", "Ready to apply", AMBER, null)),
+                    CatalogInstall.pendingFiles().stream()
                     .map(name -> new Row("pending-" + name, name, "Activates when Minecraft restarts",
-                            "Pending", AMBER, null)), ModActivity.entries().stream().map(entry ->
+                            "Pending", AMBER, null))), ModActivity.entries().stream().map(entry ->
                     new Row(Long.toString(entry.id()), entry.action() + "  /  " + entry.time(),
                             entry.message().getString(), entry.failed() ? "Needs attention" : "",
                             entry.failed() ? RED : TEAL, null))).toList();
@@ -380,6 +400,29 @@ final class CatalogScreen extends Screen {
     }
 
     private void install(Row row, boolean shared, boolean autoRestart) {
+        if (shared && autoRestart) {
+            var server = minecraft.getSingleplayerServer();
+            Runnable cancel = () -> minecraft.setScreen(this);
+            minecraft.setScreen(new InstallReviewScreen("Restart the hosted session",
+                    row.name() + " and its dependencies will be offered to your players. When everyone approves, "
+                            + "MCM8 will save the world and restart Minecraft. Staging lets everyone keep playing.",
+                    "Restart together", "Stage for later",
+                    () -> startShared(row, server, true), () -> startShared(row, server, false), cancel));
+            return;
+        }
+        startInstall(row, shared, autoRestart);
+    }
+
+    private void startShared(Row row, net.minecraft.client.server.IntegratedServer server, boolean restart) {
+        minecraft.setScreen(this);
+        if (minecraft.getSingleplayerServer() != server || !hosted()) {
+            report(Component.literal("The hosted session changed. Review this install again."), true);
+            return;
+        }
+        startInstall(row, true, restart);
+    }
+
+    private void startInstall(Row row, boolean shared, boolean autoRestart) {
         working = true;
         setMessage("Checking releases and dependencies…", false);
         build();
@@ -534,6 +577,7 @@ final class CatalogScreen extends Screen {
         if (++refreshTicks % 15 != 0) return;
         if (inventoryRevision != CatalogInstall.revision() || inventoryModCount != ModList.get().getMods().size()) {
             requestInventory();
+            build();
         }
         if ((tab == Tab.PLAYERS || tab == Tab.ACTIVITY || tab == Tab.INSTALLED)
                 && !entries.equals(rowsForTab())) build();
@@ -630,7 +674,10 @@ final class CatalogScreen extends Screen {
         if (layout.wide()) g.fill(layout.divider(), layout.top() + 57, layout.divider() + 1, layout.bottom() - 29, LINE);
         g.fill(layout.left() + 11, layout.top() + 7, layout.left() + 33, layout.top() + 29, 0xFF24423E);
         DashboardIcon.SWITCH.draw(g, layout.left() + 15, layout.top() + 11, 2, TEAL);
-        g.drawString(font, getTitle(), layout.left() + 39, layout.top() + 13, TEXT, false);
+        if (layout.right() - layout.left() >= 330 || !offerJava
+                || !(CatalogInstall.hasReady() || CatalogInstall.hasPendingRestart())) {
+            g.drawString(font, getTitle(), layout.left() + 39, layout.top() + 13, TEXT, false);
+        }
         if (searchBox != null) {
             int y = layout.top() + 61;
             g.fill(searchBox.getX() - 6, y, layout.divider() - 70, y + 19,
@@ -746,7 +793,7 @@ final class CatalogScreen extends Screen {
                 DashboardIcon icon = switch (row.badge()) {
                     case "Installed" -> DashboardIcon.CHECK;
                     case "Off · session" -> DashboardIcon.POWER;
-                    case "Pending", "Pending restart" -> DashboardIcon.CLOCK;
+                    case "Pending", "Pending restart", "Ready to apply" -> DashboardIcon.CLOCK;
                     case "Needs attention" -> DashboardIcon.ALERT;
                     default -> tab == Tab.BROWSE ? DashboardIcon.PACKAGE : tab.icon;
                 };

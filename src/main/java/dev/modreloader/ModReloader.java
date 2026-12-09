@@ -53,7 +53,7 @@ public final class ModReloader {
         modBus.addListener(ModNotice::register);
         modBus.addListener(CatalogSync::register);
         if (Platform.isClient()) {
-            ClientBootstrap.install();
+            ClientBootstrap.install(modBus);
         } else {
             ServerBootstrap.install();
         }

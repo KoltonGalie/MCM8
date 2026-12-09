@@ -1,4 +1,6 @@
 {
+  "key.categories.modreloader": "MCM8",
+  "key.modreloader.dashboard": "Open dashboard",
   "modreloader.gui.env": "JVM: %s · JBR enhanced: %s",
   "modreloader.gui.new_mods.title": "New mods detected",
   "modreloader.gui.new_mods.empty": "No pending new mods",

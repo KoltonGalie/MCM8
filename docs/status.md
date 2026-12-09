@@ -5,6 +5,12 @@
 
 ## MCM8 fork
 
+### Install decisions and dashboard keybind in 0.3.9
+
+The catalog lists staged files and the action required in the current session. Later keeps the save open. The dashboard offers the deferred action and reassesses it if the session changes. Press H in a world or rebind Open dashboard in Controls.
+
+On Minecraft 1.21.1 / NeoForge 21.1.265, the packaged client passed Browse tests for live activation (Mouse Tweaks), a resource reload (AppleSkin), reopening the original save (JEI with MezzConfig), and deferring a full restart (Essential). A modified staged Mouse Tweaks JAR was rejected before activation and could be applied after restoring the verified bytes. A separate full restart opened a new Minecraft process, loaded staged Mouse Tweaks and returned to the same save.
+
 ### Catalog version checks in 0.3.8
 
 Catalog preflight now uses NeoForge’s active mod version support matrix for required

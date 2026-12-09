@@ -1,6 +1,13 @@
 package dev.modreloader.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.modreloader.ModReloader;
+import net.minecraft.client.KeyMapping;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import org.lwjgl.glfw.GLFW;
 import dev.modreloader.hotadd.ModernUIAdapter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -25,7 +32,17 @@ public final class MenuEntry {
     private MenuEntry() {
     }
 
-    public static void install() {
+    private static final KeyMapping OPEN = new KeyMapping("key.modreloader.dashboard",
+            KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.categories.modreloader");
+
+    public static void install(IEventBus modBus) {
+        modBus.addListener(RegisterKeyMappingsEvent.class, event -> event.register(OPEN));
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> {
+            var mc = Minecraft.getInstance();
+            while (OPEN.consumeClick()) {
+                if (mc.player != null && mc.screen == null && mc.getOverlay() == null) open();
+            }
+        });
         NeoForge.EVENT_BUS.addListener(ScreenEvent.Init.Post.class, MenuEntry::onScreenInit);
         // Every screen, not only title/pause: ChatScreen's EditBox draws strings too.
         NeoForge.EVENT_BUS.addListener(ScreenEvent.Init.Post.class,

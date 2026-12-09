@@ -26,6 +26,8 @@ public final class WorldInstallCheck {
     private int ticksAfterInstall;
     private boolean done;
     private boolean opened;
+    private String deferredAction;
+    private int initialMods;
     private String message;
     private String failure;
     private Path save;
@@ -51,16 +53,47 @@ public final class WorldInstallCheck {
                 startInstall(mc);
             } else if (failure != null) {
                 finish("BLOCKED " + failure);
+            } else if (mc.screen instanceof InstallReviewScreen review) {
+                if ("Restart Minecraft".equals(review.getTitle().getString())) {
+                    review.onClose();
+                    finish("STAGED " + message);
+                } else if (deferredAction == null) {
+                    deferredAction = review.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                            .map(net.minecraft.client.gui.components.Button.class::cast)
+                            .findFirst().orElseThrow().getMessage().getString();
+                    press(review, "Later");
+                    if (initialServer != mc.getSingleplayerServer() || !CatalogInstall.hasReady()) {
+                        finish("FAILED: Later did not preserve the running world and pending changes");
+                    }
+                } else {
+                    press(review, deferredAction);
+                }
+            } else if (deferredAction != null && CatalogInstall.hasReady() && !CatalogInstall.isBusy()) {
+                if (mc.screen instanceof CatalogScreen dashboard) {
+                    press(dashboard, deferredAction);
+                } else if (mc.screen == null) {
+                    KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.h"));
+                }
             } else if (CatalogInstall.hasPendingRestart()) {
                 finish("STAGED " + message);
-            } else if (message != null && mc.player != null && mc.level != null && mc.getOverlay() == null
+            } else if (deferredAction != null && !CatalogInstall.hasReady() && !CatalogInstall.isBusy()
+                    && !CatalogInstall.hasPendingRestart() && mc.player != null && mc.level != null && mc.getOverlay() == null
                     && !ClientResourcePacks.reloadInProgress() && ++ticksAfterInstall >= 80) {
+                if (net.neoforged.fml.ModList.get().getMods().size() <= initialMods) {
+                    finish("FAILED: the staged mod did not become active");
+                    return;
+                }
+                if (!save.equals(worldPath(mc.getSingleplayerServer()))) {
+                    finish("FAILED: activated outside the original save");
+                    return;
+                }
+                if (mc.screen instanceof CatalogScreen dashboard) dashboard.onClose();
                 switch (project) {
                     case "create" -> testCreate(mc.getSingleplayerServer(), mc.player.blockPosition());
                     case "xaeros-world-map" -> testWorldMap(mc);
                     case "xaeros-minimap" -> testMinimap(mc);
                     case "essential" -> checkHosting(mc);
-                    default -> finish("LOADED " + message);
+                    default -> finish("LOADED " + project);
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
@@ -83,6 +116,7 @@ public final class WorldInstallCheck {
         }
         if (!state.ready()) return;
 
+        initialMods = net.neoforged.fml.ModList.get().getMods().size();
         initialServer = mc.getSingleplayerServer();
         save = worldPath(initialServer);
         ModReloader.LOGGER.info("MCM8_WORLD begin {} pid={} dimension={} master=0 music=0", project,
@@ -91,13 +125,20 @@ public final class WorldInstallCheck {
         if (!CatalogInstall.start(catalog, project, false, text -> {
             message = text.getString();
             ModReloader.LOGGER.info("MCM8_WORLD catalog {}", message);
-            if (!CatalogInstall.hasPendingRestart() && (mc.player == null || mc.getSingleplayerServer() == null
+            if (message.startsWith("Installed and activated") && (mc.player == null || mc.getSingleplayerServer() == null
                     || !save.equals(worldPath(mc.getSingleplayerServer())))) {
                 failure = "Catalog reported success before returning to the original save";
             }
         }, text -> failure = text.getString())) {
             failure = "Catalog busy";
         }
+    }
+
+    private static void press(net.minecraft.client.gui.screens.Screen screen, String label) {
+        screen.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                .map(net.minecraft.client.gui.components.Button.class::cast)
+                .filter(button -> button.active && label.equals(button.getMessage().getString()))
+                .findFirst().orElseThrow().onPress();
     }
 
     private static Path worldPath(IntegratedServer server) {
