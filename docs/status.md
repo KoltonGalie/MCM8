@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Rotatable terrain and cutout plants in 0.3.16
+
+Close-up Angled views draw model planes over exposed terrain, including crossed plants and crops at their saved growth stage. Both viewers support four quarter-turns, location links with rotation, and a projected heading for visible players. History retains terrain and excludes players.
+
 ### Optional map layers and pack artwork in 0.3.15
 
 Both map views can show public FTB claims, loaded mobs, and Create or Sable moving structures. The atlas builder handles nested mod JARs, multipart blockstates and static Xaero entity sprite definitions. Dedicated staging exercised claim visibility changes, a rotating Create bearing, a Sable structure assembled from Aeronautics blocks, an Ashy Mining Bee from Productive Bees, and an invisible pig. Headless browser checks covered both map viewers in 2D and Angled modes. A separate dedicated Linux run with only MCM8 verified the default-off behavior. The setup guide documents switches, visibility and rendering limits.

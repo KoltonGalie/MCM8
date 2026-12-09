@@ -1,4 +1,32 @@
 "use strict";
+// Map coordinates are X east and Z south. A clockwise quarter-turn maps east to viewer south.
+globalThis.MCM8Camera = (() => {
+  function rotate(x,z,turn) {
+    switch (turn & 3) {
+      case 1: return [-z,x];
+      case 2: return [-x,-z];
+      case 3: return [z,-x];
+      default: return [x,z];
+    }
+  }
+  function origin(x,z,step,t) {
+    return [x+(t===2 || t===3 ? step : 0), z+(t===1 || t===2 ? step : 0)];
+  }
+  function depth(x,z,t) { const [u,v]=rotate(x,z,t); return u+v; }
+  function flags(raw,t) {
+    const east=2,south=4,west=2048,north=4096;
+    return (raw & 2041) | (raw & [east,north,west,south][t] ? 2 : 0)
+                        | (raw & [south,east,north,west][t] ? 4 : 0);
+  }
+  function heading(yaw,angled,turn,tilt) {
+    const a=yaw*Math.PI/180;
+    const [u,v]=rotate(-Math.sin(a),Math.cos(a),angled?turn:0);
+    return angled ? Math.atan2((u+v)*tilt,u-v) : Math.atan2(v,u);
+  }
+  const readTurn = degrees => [0,90,180,270].indexOf(Number(degrees)) < 0 ? 0 : Number(degrees)/90;
+  return {rotate,origin,depth,flags,heading,readTurn};
+})();
+
 // Shared by the built-in map and the hosted viewer. Atlas slots are signed and one-based.
 globalThis.MCM8Textures = (() => {
   const size = 16, directions = [1,2,4];
@@ -16,7 +44,7 @@ globalThis.MCM8Textures = (() => {
       const image = new Image();
       image.src = "./" + index.atlas;
       await image.decode();
-      if (image.width % size || image.height % size || image.width*image.height > 8192*size*size)
+      if (image.width % size || image.height % size || image.width*image.height > 16384*size*size)
         throw Error("Invalid atlas dimensions");
       const canvas = document.createElement("canvas");
       canvas.width = image.width; canvas.height = image.height;
@@ -60,8 +88,12 @@ globalThis.MCM8Textures = (() => {
       else if(ids.length) {
         const signature=ids.join(",");
         if(!combinations.has(signature) && combinations.size<4096) {
-          const layers=[0,1,2].map(dir=>[...new Set(ids.flatMap(i=>catalog.layouts[i]?.[dir] || []))]);
-          combinations.set(signature,catalog.layouts.push(layers)-1);
+          const layers=[0,1,2,3,4].map(dir=>[...new Set(ids.flatMap(i=>catalog.layouts[i]?.[dir] || []))]);
+          const combined = catalog.layouts.push(layers)-1;
+          if (ids.every(i=>catalog.planes?.[i])) {
+            catalog.planes[combined] = ids.flatMap(i=>catalog.planes[i]);
+          }
+          combinations.set(signature,combined);
         }
         result=combinations.get(signature) ?? ids[0];
       }
@@ -99,14 +131,57 @@ globalThis.MCM8Textures = (() => {
     return canvas;
   }
 
-  function paint(g, key, flags, rgb, px, py, half, slope, rise, light, redraw) {
+  // Both viewers use fixed projection angles. Cache the visible, depth-ordered faces per layout and angle.
+  const projectedModels = new Map();
+  function modelFaces(id, slope, rise, turn) {
+    const key = id + "/" + turn + "/" + slope.toFixed(5) + "/" + rise.toFixed(5);
+    if (projectedModels.has(key)) return projectedModels.get(key);
+    const visible = [];
+    for (const [slot, ax,ay,az, bx,by,bz, dx,dy,dz] of catalog.planes[id]) {
+      const [ox,oz]=MCM8Camera.origin(0,0,16,turn);
+      const project = (x,y,z) => {
+        const [u,v]=MCM8Camera.rotate(x-ox,z-oz,turn);
+        return [(u-v)/16, ((u+v)*slope+(16-y)*rise)/16];
+      };
+      const [x,y] = project(ax,ay,az), [u,v] = project(bx,by,bz), [s,t] = project(dx,dy,dz);
+      const ux=u-x, uy=v-y, vx=s-x, vy=t-y;
+      if (ux*vy-uy*vx <= 1e-8) continue;
+      const depth=MCM8Camera.depth(bx+dx,bz+dz,turn)+(by+dy)*2*slope/rise;
+      visible.push({slot,x,y,ux,uy,vx,vy,depth});
+    }
+    visible.sort((a,b)=>a.depth-b.depth);
+    if (projectedModels.size>=2048) projectedModels.clear();
+    projectedModels.set(key,visible);
+    return visible;
+  }
+
+  function paint(g, key, flags, rgb, px, py, half, slope, rise, light, redraw, turn=0) {
     if (!key) return false;
     if (!catalog) {
       if (!loading && Date.now()>=retry) load(redraw);
       return false;
     }
     const id=layoutFor(key), faces=catalog.layouts[id];
-    if (!faces || directions.some((mask,i) => (flags & mask) && !faces[i]?.length)) return false;
+    if (catalog.planes?.[id]) {
+      g.save();
+      g.imageSmoothingEnabled=false;
+      for (const f of modelFaces(id,slope/half,rise/half,turn)) {
+        const image=sprite("plane"+f.slot,0,[f.slot],rgb,light);
+        g.save();
+        g.transform(f.ux*half/size,f.uy*half/size,f.vx*half/size,f.vy*half/size,px+f.x*half,py+f.y*half);
+        g.drawImage(image,0,0);
+        g.restore();
+      }
+      g.restore();
+      return true;
+    }
+    const sides=[0,[1,4,3,2][turn],[2,1,4,3][turn]];
+    if (!faces || directions.some((mask,i) => (flags & mask) && !faces[sides[i]]?.length)) return false;
+    const span = catalog.heights?.[id];
+    if (span) {
+      py += (1-span[1]/16)*rise;
+      rise *= (span[1]-span[0])/16;
+    }
     g.save();
     g.imageSmoothingEnabled=false;
     // The PNG's U axis points north on east faces, east on south faces and east on the top.
@@ -115,9 +190,14 @@ globalThis.MCM8Textures = (() => {
       g.save(); g.transform(a/size,b/size,c/size,d/size,tx,ty);
       g.drawImage(image,0,0); g.restore();
     }
-    if (flags&2) draw(1,.66,half,-slope,0,rise,px,py+2*slope);
-    if (flags&4) draw(2,.83,half,slope,0,rise,px-half,py+slope);
-    if (flags&1) draw(0,light,half,slope,-half,slope,px,py);
+    if (flags&2) draw(sides[1],.66,half,-slope,0,rise,px,py+2*slope);
+    if (flags&4) draw(sides[2],.83,half,slope,0,rise,px-half,py+slope);
+    if (flags&1) {
+      const [ux,uz]=MCM8Camera.rotate(1,0,turn), [vx,vz]=MCM8Camera.rotate(0,1,turn);
+      const [ox,oz]=MCM8Camera.origin(0,0,1,turn);
+      const [u,v]=MCM8Camera.rotate(-ox,-oz,turn);
+      draw(0,light,(ux-uz)*half,(ux+uz)*slope,(vx-vz)*half,(vx+vz)*slope,px+(u-v)*half,py+(u+v)*slope);
+    }
     g.restore();
     return true;
   }

@@ -7,7 +7,7 @@ import java.util.function.IntUnaryOperator;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExposedTerrainTest {
-    private static final String[] NAMES = {"air","stone","oak_log","oak_leaves","oak_planks"};
+    private static final String[] NAMES = {"air","stone","oak_log","oak_leaves","oak_planks","sugar_cane"};
     private static ExposedTerrain.Decoded chunk(IntUnaryOperator block) {
         var nbt = new CompoundTag();
         var maps = new CompoundTag();
@@ -36,7 +36,7 @@ class ExposedTerrainTest {
         maps.putLongArray("WORLD_SURFACE",heights); nbt.put("Heightmaps",maps);
         states.put("palette",palette); states.putLongArray("data",data); section.put("block_states",states);
         section.putByte("Y",(byte)0); sections.add(section); nbt.put("sections",sections);
-        return ExposedTerrain.decode(nbt,0,16,"minecraft:air"::equals);
+        return ExposedTerrain.decode(nbt,0,16,"minecraft:air"::equals,"minecraft:sugar_cane"::equals);
     }
 
     private static int flags(int[] faces,int x,int y,int z) {
@@ -67,12 +67,47 @@ class ExposedTerrainTest {
         assertEquals(0,flags(faces,12,1,12)); // floor inside the sealed void
     }
 
+    @Test void stackedPlantsExposeSoilAndAdjacentSolidsWithoutOpeningSealedVoids() {
+        var chunks = new ExposedTerrain.Decoded[9];
+        chunks[4] = chunk(i -> {
+            int x=i&15, z=(i>>4)&15, y=i>>8;
+            if (x >= 8 && x <= 12 && z >= 8 && z <= 12 && y < 6)
+                return x==10 && z==10 && y==3 ? 5 : 1;
+            if (y == 0 || (x==3 && z==4 && y==1)) return 1;
+            return x==4 && z==4 && y<=3 ? 5 : 0;
+        });
+        var tile = ExposedTerrain.build(chunks,0,(name,biome,index)->0x456789);
+        assertEquals(1, flags(tile.faces(),4,0,4)&1);
+        assertEquals(2, flags(tile.faces(),3,1,4)&2);
+        for(int y=1;y<=3;y++) assertTrue(flags(tile.faces(),4,y,4)!=0);
+        assertEquals(0,flags(tile.faces(),10,3,10));
+        assertEquals(0,flags(tile.faces(),10,2,10));
+    }
+
+    @Test void seesNorthAndWestFacesHiddenFromTheOriginalView() {
+        var chunks = new ExposedTerrain.Decoded[9];
+        chunks[4] = chunk(i -> {
+            int x=i&15,z=(i>>4)&15,y=i>>8;
+            return y==0 || (x>=5 && z>=5 && y<=2) ? 1 : 0;
+        });
+        var tile=ExposedTerrain.build(chunks,0,(name,biome,index)->0x123456);
+        for (int i=0;i<tile.backFaces().length;i++) {
+            if (tile.faces()[4*i]==5+5*16 && tile.faces()[4*i+1]==1) {
+                assertEquals(0,tile.faces()[4*i+2]&7);
+                assertEquals(3,tile.backFaces()[i]);
+                return;
+            }
+        }
+        fail("Reverse faces must survive even when all three original faces are hidden");
+    }
+
     @Test void keepsTextureStatesAlignedWithSavedFaces() {
         var chunks = new ExposedTerrain.Decoded[9];
         chunks[4] = chunk(i -> (i >> 8) == 0 ? 1 : (i == 256 ? 2 : 0));
         var tile = ExposedTerrain.build(chunks,0,(name,biome,index)->0x123456);
         assertEquals(tile.faces().length / 4,tile.faceStates().length);
         assertEquals(2,tile.palette().length);
+        assertEquals(tile.faceStates().length,tile.backFaces().length);
         for (int i=0; i<tile.faceStates().length; i++) {
             String expected = tile.faces()[4*i+1] == 1 ? "minecraft:oak_log[axis=x]" : "minecraft:stone";
             assertEquals(expected,tile.palette()[tile.faceStates()[i]]);

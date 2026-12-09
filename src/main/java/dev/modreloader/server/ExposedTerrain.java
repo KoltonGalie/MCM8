@@ -21,24 +21,26 @@ final class ExposedTerrain {
     static final class Section {
         final String[] names;
         final String[] stateKeys;
-        final boolean[] air;
+        final boolean[] air, openModel;
         final int bits;
         final long[] data;
         final byte[] sky;
         final CompoundTag biomes;
 
-        Section(CompoundTag tag, Predicate<String> invisible) {
+        Section(CompoundTag tag, Predicate<String> invisible, Predicate<String> open) {
             var states = tag.getCompound("block_states");
             var palette = states.getList("palette", Tag.TAG_COMPOUND);
             names = new String[palette.size()];
             stateKeys = new String[names.length];
             air = new boolean[names.length];
+            openModel = new boolean[names.length];
             for (int i = 0; i < names.length; i++) {
                 names[i] = palette.getCompound(i).getString("Name");
                 var props = palette.getCompound(i).getCompound("Properties");
                 stateKeys[i] = props.isEmpty() ? names[i] : names[i] + props.getAllKeys().stream().sorted()
                         .map(key -> key + "=" + props.getString(key)).collect(Collectors.joining(",", "[", "]"));
                 air[i] = invisible.test(names[i]);
+                openModel[i] = open.test(names[i]);
             }
             bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(names.length - 1));
             data = states.getLongArray("data");
@@ -55,7 +57,7 @@ final class ExposedTerrain {
         }
     }
 
-    static Decoded decode(CompoundTag chunk, int minY, int height, Predicate<String> invisible) {
+    static Decoded decode(CompoundTag chunk, int minY, int height, Predicate<String> invisible, Predicate<String> open) {
         if (chunk == null) return null;
         var maps = chunk.getCompound("Heightmaps");
         long[] data = maps.getLongArray("WORLD_SURFACE");
@@ -72,7 +74,7 @@ final class ExposedTerrain {
         var tags = chunk.getList("sections", Tag.TAG_COMPOUND);
         for (int i = 0; i < tags.size(); i++) {
             var tag = tags.getCompound(i);
-            sections.put((int) tag.getByte("Y"), new Section(tag, invisible));
+            sections.put((int) tag.getByte("Y"), new Section(tag, invisible, open));
         }
         return new Decoded(heights, sections);
     }
@@ -81,7 +83,7 @@ final class ExposedTerrain {
         int get(String name, CompoundTag biomes, int index);
     }
 
-    record Tile(int[] heights, int[] colors, String materials, int[] faces, String[] palette, int[] faceStates) {}
+    record Tile(int[] heights, int[] colors, String materials, int[] faces, String[] palette, int[] faceStates, int[] backFaces) {}
 
     // Each visible voxel has four integers: column, saved Y, exposed directions + material, RGB.
     // The client draws in column depth order and from bottom to top inside each column.
@@ -109,6 +111,7 @@ final class ExposedTerrain {
         Arrays.fill(materials, '.');
         int[] faces = new int[2048];
         int[] faceStates = new int[faces.length / 4];
+        int[] backFaces = new int[faceStates.length];
         var palette = new LinkedHashMap<String,Integer>();
         int used = 0;
         boolean overflow = false;
@@ -125,16 +128,19 @@ final class ExposedTerrain {
             int end = 0, row = (y & 15) << 8;
             for (int i = 0; i < AREA; i++) {
                 layer[i] = 0; // Unknown neighbours and solids both occlude a face.
+                states[i] = -1;
                 if (columns[i] == null) continue;
                 Section section = sections[i];
                 int index = row + indices[i];
                 if (y <= skyline[i] && section != null && section.names.length > 0) {
                     int state = section.state(index);
                     if (state >= section.names.length) { states[i] = -1; clearSky[i] = false; continue; }
-                    states[i] = state;
-                    if (!section.air[state]) { clearSky[i] = false; continue; }
+                    if (!section.air[state]) {
+                        states[i] = state;
+                        if (!section.openModel[state]) { clearSky[i] = false; continue; }
+                    }
                 }
-                // Only air on an exterior or lit opening can reveal faces. Closed voids stay private.
+                // Air and open models transmit exterior visibility. Sealed unlit interiors stay hidden.
                 if (clearSky[i] || (section != null && section.sunlit(index))) {
                     layer[i] = 2;
                     queue[end++] = i;
@@ -151,10 +157,12 @@ final class ExposedTerrain {
             for (int p = 0; p < 256; p++) {
                 int i = (BORDER + (p >> 4)) * WIDTH + BORDER + (p & 15);
                 Section section = sections[i];
-                if (layer[i] != 0 || section == null || section.names.length == 0 || states[i] < 0 || y > skyline[i]) continue;
+                if (states[i] < 0) continue;
                 int mask = (above[i] == 2 ? TOP : 0) | (layer[i + 1] == 2 ? EAST : 0)
                         | (layer[i + WIDTH] == 2 ? SOUTH : 0);
-                if (mask == 0) continue;
+                if (section.openModel[states[i]] && layer[i] == 2) mask |= TOP;
+                int back = (layer[i-1] == 2 ? 1 : 0) | (layer[i-WIDTH] == 2 ? 2 : 0);
+                if (mask == 0 && back == 0) continue;
                 String name = section.names[states[i]];
                 int rgb = color.get(name, section.biomes, row + p);
                 if (rgb == 0) rgb = 0xaab6b9; // Transparent blocks with no map colour still have geometry.
@@ -165,7 +173,9 @@ final class ExposedTerrain {
                 if (used == faces.length) {
                     faces = Arrays.copyOf(faces, faces.length * 2);
                     faceStates = Arrays.copyOf(faceStates, faceStates.length * 2);
+                    backFaces = Arrays.copyOf(backFaces, faceStates.length);
                 }
+                backFaces[used / 4] = back;
                 faceStates[used / 4] = palette.computeIfAbsent(section.stateKeys[states[i]], key -> palette.size());
                 faces[used++] = p;
                 faces[used++] = y;
@@ -176,7 +186,7 @@ final class ExposedTerrain {
         }
         return new Tile(renderedHeights, colors, new String(materials),
                 overflow ? null : Arrays.copyOf(faces, used), overflow ? null : palette.keySet().toArray(String[]::new),
-                overflow ? null : Arrays.copyOf(faceStates, used / 4));
+                overflow ? null : Arrays.copyOf(faceStates, used / 4), overflow ? null : Arrays.copyOf(backFaces, used / 4));
     }
 
     private static int visit(byte[] layer, int[] queue, int end, int p) {

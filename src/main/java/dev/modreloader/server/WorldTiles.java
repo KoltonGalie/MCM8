@@ -30,6 +30,7 @@ final class WorldTiles {
     private final Map<String, Integer> colors;
     private final Map<String, BiomeColors> biomes;
     private final Path cache;
+    private final Set<String> openModels = new HashSet<>();
     private final Set<String> invisible = new HashSet<>();
     private record ChunkEntry(long stamp, ExposedTerrain.Decoded chunk) {}
     private record MeshEntry(long[] stamps, byte[] data) {}
@@ -60,6 +61,12 @@ final class WorldTiles {
                 var state = entry.getValue().defaultBlockState();
                 if (state.isAir() || (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE
                         && state.getFluidState().isEmpty())) invisible.add(entry.getKey().location().toString());
+                // Crossed plants have visible artwork but leave a clear path to the supporting terrain.
+                if (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL
+                        && !state.canOcclude() && state.getFluidState().isEmpty()
+                        && state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) {
+                    openModels.add(entry.getKey().location().toString());
+                }
                 int rgb = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
                 palette.put(entry.getKey().location().toString(), rgb);
             } catch (RuntimeException ignored) {
@@ -167,7 +174,7 @@ final class WorldTiles {
             if (cached == null || cached.stamp() != stamps[n]) {
                 var tag = stamps[n] == -1 ? null : read(regions[n], cx, cz);
                 cached = new ChunkEntry(stamps[n], ExposedTerrain.decode(tag, source.dimension().minY(),
-                        source.dimension().height(), invisible::contains));
+                        source.dimension().height(), invisible::contains, openModels::contains));
                 blockChunks.put(neighbor, cached);
             }
             chunks[n] = cached.chunk();

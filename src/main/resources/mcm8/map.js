@@ -9,7 +9,7 @@ const layerNames = {spawn:'World spawn', base:'Bases', portal:'Portals', town:'T
 const layers = new Set(Object.keys(layerNames));
 const date = value => new Date(value).toLocaleString();
 const state = {
-    dimensions:[], dimension:0, x:0, z:0, zoom:4, angled:false, lod:0, pins:[], players:[],
+    dimensions:[], dimension:0, x:0, z:0, zoom:4, angled:false, turn:0, lod:0, pins:[], players:[],
     following:null, history:false, at:null, compare:null, archive:null, auth:null,
     terrain:new Map(), reference:new Map(), viewport:null
 };
@@ -32,7 +32,7 @@ for (const [id, name] of Object.entries(layerNames)) {
 }
 
 function project(x, z, elevation = 0) {
-    const dx = x - state.x, dz = z - state.z, scale = state.zoom;
+    const [dx,dz] = MCM8Camera.rotate(x-state.x,z-state.z,state.angled ? state.turn : 0), scale=state.zoom;
     return state.angled
         ? [canvas.clientWidth / 2 + (dx - dz) * scale, canvas.clientHeight / 2 + (dx + dz) * scale * .5 - elevation * scale * .42]
         : [canvas.clientWidth / 2 + dx * scale, canvas.clientHeight / 2 + dz * scale];
@@ -41,7 +41,8 @@ function project(x, z, elevation = 0) {
 function unproject(x, y) {
     const dx = (x - canvas.clientWidth / 2) / state.zoom;
     const dy = (y - canvas.clientHeight / 2) / state.zoom;
-    return state.angled ? [state.x + dx / 2 + dy, state.z - dx / 2 + dy] : [state.x + dx, state.z + dy];
+    const [x1,z1] = state.angled ? MCM8Camera.rotate(dx/2+dy,dy-dx/2,-state.turn) : [dx,dy];
+    return [state.x+x1,state.z+z1];
 }
 
 function face(points, color) {
@@ -59,14 +60,14 @@ function shade(rgb, brightness) {
 }
 
 // Per column, faces arrive from the highest saved block down. Empty columns are valid.
-function blockColumns(faces,palette,faceStates) {
+function blockColumns(faces,palette,faceStates,backFaces) {
   if (!Array.isArray(faces) || faces.length % 4 || faces.length > 131072) return null;
   const columns = Array.from({length:256}, () => []);
   for (let i = 0; i < faces.length; i += 4) {
     const p = faces[i];
     if (!Number.isInteger(p) || p < 0 || p > 255) return null;
     const key = palette?.[faceStates?.[i/4]];
-    columns[p].push(faces[i+1], faces[i+2], faces[i+3], typeof key === "string" ? key : null);
+    columns[p].push(faces[i+1], faces[i+2] | ((backFaces?.[i/4] & 3)<<11), faces[i+3], typeof key === "string" ? key : null);
   }
   return columns;
 }
@@ -104,20 +105,23 @@ function drawFrame() {
     const step = 2 ** state.lod, grid = cells(state.terrain, step);
     const older = state.history && state.compare !== null ? cells(state.reference, step) : null;
     const ordered = [...grid.values()];
-    if (state.angled) ordered.sort((a,b) => a.x + a.z - b.x - b.z);
+    const turn=state.angled ? state.turn : 0;
+    if (state.angled) ordered.sort((a,b)=>MCM8Camera.depth(a.x-b.x,a.z-b.z,turn));
+    const [ux,uz]=MCM8Camera.rotate(step,0,-turn), [vx,vz]=MCM8Camera.rotate(0,step,-turn);
     const lookup = (x,z) => grid.get(x + ',' + z);
     const ground = (x,z) => lookup(Math.floor(x / step) * step, Math.floor(z / step) * step)?.y;
     const base = ground(state.x,state.z) ?? ordered[Math.floor(ordered.length / 2)]?.y ?? 0;
     const size = step * state.zoom;
     for (const cell of ordered) {
-        const {x,z,y,rgb} = cell, east = lookup(x + step,z)?.y ?? y, south = lookup(x,z + step)?.y ?? y;
+        const {x,z,y,rgb} = cell, east = lookup(x+ux,z+uz)?.y ?? y, south = lookup(x+vx,z+vz)?.y ?? y;
         const west = lookup(x - step,z)?.y ?? y, north = lookup(x,z - step)?.y ?? y;
         const light = Math.max(.78, Math.min(1.20, 1 + (west - east + north - south) / (22 * step)));
         const old = older?.get(x + ',' + z);
         const highlight = older && !old ? '#65c8ffa8'
             : old && (old.y !== y || old.rgb !== rgb || old.signature !== cell.signature) ? '#ffbe57ba' : null;
         const top = y - base;
-        const a = project(x,z,top);
+        const [ox,oz]=MCM8Camera.origin(x,z,step,turn);
+        const a = project(ox,oz,top);
         if (!state.angled) {
             ctx.fillStyle = shade(rgb,light);
             ctx.fillRect(a[0],a[1],size + .2,size + .2);
@@ -126,20 +130,20 @@ function drawFrame() {
         }
         if (cell.blocks) {
             for (let i = cell.blocks.length - 4; i >= 0; i -= 4) {
-                const by = cell.blocks[i] - base, flags = cell.blocks[i+1], color = cell.blocks[i+2];
-                const [px,py] = project(x,z,by);
+                const by = cell.blocks[i] - base, flags = MCM8Camera.flags(cell.blocks[i+1],turn), color = cell.blocks[i+2];
+                const [px,py] = project(ox,oz,by);
                 if (globalThis.MCM8Textures?.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,.5*size,
-                        .42*size,by === top ? light : 1,draw)) continue;
-                const b = project(x+1,z,by), c = project(x+1,z+1,by), d = project(x,z+1,by);
-                if (flags & 2) face([b,c,project(x+1,z+1,by-1),project(x+1,z,by-1)],shade(color,.70));
-                if (flags & 4) face([d,c,project(x+1,z+1,by-1),project(x,z+1,by-1)],shade(color,.83));
-                if (flags & 1) face([project(x,z,by),b,c,d],shade(color,by === top ? light : 1));
+                        .42*size,by === top ? light : 1,draw,turn)) continue;
+                const b=project(ox+ux,oz+uz,by), c=project(ox+ux+vx,oz+uz+vz,by), d=project(ox+vx,oz+vz,by);
+                if (flags & 2) face([b,c,project(ox+ux+vx,oz+uz+vz,by-1),project(ox+ux,oz+uz,by-1)],shade(color,.70));
+                if (flags & 4) face([d,c,project(ox+ux+vx,oz+uz+vz,by-1),project(ox+vx,oz+vz,by-1)],shade(color,.83));
+                if (flags & 1) face([[px,py],b,c,d],shade(color,by === top ? light : 1));
             }
             continue;
         }
-        const b = project(x + step,z,top), c = project(x + step,z + step,top), d = project(x,z + step,top);
-        if (east < y) face([b,c,project(x + step,z + step,east - base),project(x + step,z,east - base)],shade(rgb,.70 * light));
-        if (south < y) face([d,c,project(x + step,z + step,south - base),project(x,z + step,south - base)],shade(rgb,.83 * light));
+        const b=project(ox+ux,oz+uz,top), c=project(ox+ux+vx,oz+uz+vz,top), d=project(ox+vx,oz+vz,top);
+        if (east < y) face([b,c,project(ox+ux+vx,oz+uz+vz,east-base),project(ox+ux,oz+uz,east-base)],shade(rgb,.70 * light));
+        if (south < y) face([d,c,project(ox+ux+vx,oz+uz+vz,south-base),project(ox+vx,oz+vz,south-base)],shade(rgb,.83 * light));
         face([a,b,c,d],shade(rgb,light));
         if (highlight) face([a,b,c,d],highlight);
     }
@@ -190,6 +194,10 @@ function renderMarkers(ground, base) {
                 button.append(label);
             }
         }
+        if (icon==='player' && Number.isFinite(item.yaw)) {
+            button.classList.add('has-heading');
+            button.style.setProperty('--heading',MCM8Camera.heading(item.yaw,state.angled,state.turn,.5)+'rad');
+        } else button.classList.remove('has-heading');
         button.onclick = handler;
         if (!button.isConnected) {
             button.dataset.key = key;
@@ -214,7 +222,7 @@ function locationLink(x,z,dimension) {
     const url = new URL(location.href);
     url.search = '';
     url.hash = new URLSearchParams({dimension,x:Math.floor(x),z:Math.floor(z),
-        zoom:+state.zoom.toFixed(2),view:state.angled ? 'angled' : '2d'});
+        zoom:+state.zoom.toFixed(2),rotation:state.turn*90,view:state.angled ? 'angled' : '2d'});
     return url.href;
 }
 
@@ -273,7 +281,7 @@ async function readTile(path,x,z,signal,archive) {
     const cached = tileCache.get(path);
     if (cached && cached.until > Date.now()) return cached.data;
     const tile = await fetchJson(path,signal,archive);
-    const data = tile ? {...tile,columns:blockColumns(tile.faces,tile.palette,tile.faceStates),x,z} : null;
+    const data = tile ? {...tile,columns:blockColumns(tile.faces,tile.palette,tile.faceStates,tile.backFaces),x,z} : null;
     if (tileCache.size >= 420) tileCache.delete(tileCache.keys().next().value);
     tileCache.set(path,{data,until:Date.now()+(archive ? 12000 : 7000)});
     return data;
@@ -365,6 +373,7 @@ function choose(index,x,z) {
 
 function view(angled) {
     state.angled = angled;
+    $('rotation').hidden=!angled;
     $('flat').setAttribute('aria-pressed',!angled);
     $('angled').setAttribute('aria-pressed',angled);
     draw();
@@ -592,6 +601,12 @@ $('locate').onsubmit = event => {
     state.following = null;
     move(+$('x').value,+$('z').value);
 };
+function rotateView(delta) {
+    state.turn=(state.turn+delta)&3;
+    draw(); refresh();
+}
+$('turnLeft').onclick=()=>rotateView(-1);
+$('turnRight').onclick=()=>rotateView(1);
 $('flat').onclick = () => view(false);
 $('angled').onclick = () => view(true);
 $('plus').onclick = () => zoom(1.25);
@@ -646,7 +661,7 @@ canvas.onpointerdown = event => {
 canvas.onpointermove = event => {
     if (!drag) return;
     const h = (event.clientX-drag.x)/state.zoom, v = (event.clientY-drag.y)/state.zoom;
-    if (state.angled) move(drag.cx-h/2-v,drag.cz+h/2-v);
+    if (state.angled) {const [dx,dz]=MCM8Camera.rotate(h/2+v,v-h/2,-state.turn);move(drag.cx-dx,drag.cz-dz);}
     else move(drag.cx-h,drag.cz-v);
 };
 canvas.onpointerup = canvas.onpointercancel = () => { drag = null; refresh(); };
@@ -670,6 +685,7 @@ async function boot() {
     const dimension = Math.max(0,state.dimensions.findIndex(d => d.id === link.get('dimension')));
     const linked = key => link.has(key) && Number.isFinite(+link.get(key)) ? +link.get(key) : undefined;
     if (linked('zoom') !== undefined) state.zoom = Math.max(.56,Math.min(24,linked('zoom')));
+    state.turn = MCM8Camera.readTurn(link.get('rotation'));
     view(link.get('view') === 'angled');
     choose(dimension,linked('x'),linked('z'));
     metadata();

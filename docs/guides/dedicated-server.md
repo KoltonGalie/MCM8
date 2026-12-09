@@ -74,6 +74,12 @@ MCM8 0.3.13 adds `/map/blocks/{dimension-index}/{chunk-x}/{chunk-z}` for the liv
 
 The existing `/map/dimensions`, `/map/players`, and `/map/tile/{dimension-index}/{chunk-x}/{chunk-z}` GET routes remain available. The new viewer also uses `/map/online`, `/map/landmarks`, `/map/overview/…`, and `/map/history/…`. Proxy the whole `/map/` prefix, including the viewer script. Keep the listener on loopback and forward HTTPS requests, including the Authorization header. Keep proxy caching disabled for these routes.
 
+### Camera and vegetation
+
+In Angled view, use **Rotate left** and **Rotate right** to turn the map 90 degrees around the current location. Shared view links include the rotation. A gold arrow shows the horizontal facing direction of each visible player in both map styles. Hidden and logged-out players have no heading in the feed.
+
+For version 0.3.16, rebuild the texture atlas to enable plant and crop geometry and directional side textures. The close-up renderer uses model-defined planes, biome tint, and saved growth stages. Supporting soil stays visible through cutout pixels. This covers modded plants using these block models. Custom code-rendered models can still use a representative texture.
+
 ### Optional live map layers
 
 With MCM8 0.3.15 or newer, set the desired keys in `config/mcm8-web.properties` and restart the server. All three default to false. A shared map exposes the enabled layers to its viewers. In either 2D or Angled view, open **Layers** and select the overlays. Choices persist in that browser. Zoom in if the visible region is too large. History excludes these live layers.

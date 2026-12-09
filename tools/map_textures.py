@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageFilter
 
-SIZE, COLUMNS = 16, 64
+SIZE, COLUMNS, MAX_SPRITES = 16, 64, 16384
 DIRECTIONS = {"up": (0,1,0), "down": (0,-1,0), "east": (1,0,0), "west": (-1,0,0),
               "south": (0,0,1), "north": (0,0,-1)}
 U_AXIS = {"up": (1,0,0), "down": (1,0,0), "east": (0,0,-1), "west": (0,0,1),
@@ -30,6 +30,38 @@ def rotate(vector, x, y):
     for _ in range(y // 90 % 4):
         a,c = -c,a
     return a,b,c
+
+
+def model_point(point, rotation, x, y):
+    """Rotate an element around its model origin, then apply the blockstate rotation."""
+    if rotation:
+        axis = {"x": 0, "y": 1, "z": 2}[rotation["axis"]]
+        a, b = (axis + 1) % 3, (axis + 2) % 3
+        angle = math.radians(rotation["angle"])
+        cosine, sine = math.cos(angle), math.sin(angle)
+        origin = rotation["origin"]
+        u, v = point[a] - origin[a], point[b] - origin[b]
+        scale = 1 / cosine if rotation.get("rescale") else 1
+        point[a] = origin[a] + (cosine*u - sine*v)*scale
+        point[b] = origin[b] + (sine*u + cosine*v)*scale
+    rotated = rotate([n-8 for n in point], x, y)
+    return tuple(round(n+8, 3) for n in rotated)
+
+
+def plane_face(element, direction, x, y):
+    """Return the upper-left, upper-right and lower-left texture corners in model units."""
+    low, high = element["from"], element["to"]
+    u, v, normal = U_AXIS[direction], V_AXIS[direction], DIRECTIONS[direction]
+    start = [high[i] if normal[i] > 0 or u[i] < 0 or v[i] < 0 else low[i] for i in range(3)]
+    def corner(along, down):
+        p = [n + (high[i]-low[i])*(along*u[i]+down*v[i]) for i,n in enumerate(start)]
+        return model_point(p, element.get("rotation"), x, y)
+    def interval(axis):
+        i = next(i for i,n in enumerate(axis) if n)
+        return (low[i], high[i]) if axis[i]>0 else (16-high[i],16-low[i])
+    u0,u1 = interval(u)
+    v0,v1 = interval(v)
+    return (*corner(0,0), *corner(1,0), *corner(0,1)), (u0,v0,u1,v1)
 
 
 def location(identifier, kind, suffix):
@@ -139,7 +171,7 @@ def bake_assets(archives):
         image=image.rotate(-90*(turns%4))
         raw=image.tobytes()
         if raw not in pixels:
-            if len(sprites)>=8192: raise ValueError("Atlas exceeds 8192 sprites")
+            if len(sprites)>=MAX_SPRITES: raise ValueError(f"Atlas exceeds {MAX_SPRITES} sprites")
             sprites.append(image)
             pixels[raw]=len(sprites)
         return pixels[raw]  # Signed, one-based slot; negative means biome tint.
@@ -151,14 +183,32 @@ def bake_assets(archives):
             value=textures.get(value[1:])
         return value if isinstance(value,str) and not value.startswith("#") else None
 
-    layouts, recipes = [], {}
+    layouts, recipes, planes, heights = [], {}, {}, {}
     def layout(variant, block):
         textures,elements=model(variant.get("model",""))
         x,y=variant.get("x",0),variant.get("y",0)
-        faces={d:[] for d in ("up","east","south")}
+        faces={d:[] for d in ("up","east","south","west","north")}
+        quads = []
+        if 0 < len(elements) <= 32 and all(
+                len(e.get("from", [])) == len(e.get("to", [])) == 3
+                and sum(a == b for a,b in zip(e["from"],e["to"])) == 1 for e in elements):
+            for element in elements:
+                for direction,face in element.get("faces", {}).items():
+                    if direction not in DIRECTIONS: continue
+                    tex = resolve(face.get("texture"),textures)
+                    if not tex: continue
+                    corners, uv = plane_face(element, direction, x, y)
+                    slot = sprite(tex,tuple(face.get("uv",uv)),face.get("rotation",0)//90)
+                    if slot: quads.append(((-slot if face.get("tintindex",-1)>=0 else slot), *corners))
+        span = None
         for element in elements:
-            if element.get("from")!=[0,0,0] or element.get("to")!=[16,16,16] or element.get("rotation"):
-                continue
+            low,high=element.get("from"),element.get("to")
+            if element.get("rotation") or not low or not high: continue
+            if low!=[0,0,0] or high!=[16,16,16]:
+                if (len(elements)!=1 or x!=0 or low[::2]!=[0,0] or high[::2]!=[16,16]
+                        or not 0 <= low[1] < high[1] <= 16):
+                    continue
+                span = (low[1],high[1])
             for before,face in element.get("faces",{}).items():
                 if before not in DIRECTIONS: continue
                 normal=rotate(DIRECTIONS[before],x,y)
@@ -175,16 +225,19 @@ def bake_assets(archives):
         if not any(faces.values()):
             # Fluids use a built-in model. For partial models use their own representative texture.
             tex=resolve(textures.get("particle"),textures)
-            if not tex:return None
-            slot=sprite(tex,(0,0,16,16),0)
+            slot=sprite(tex,(0,0,16,16),0) if tex else 0
+            if not slot and quads: slot=quads[0][0]
             if not slot:return None
-            if block in ("minecraft:water","minecraft:bubble_column"):slot=-slot
+            if block in ("minecraft:water","minecraft:bubble_column"):slot=-abs(slot)
             faces={d:[slot] for d in faces}
-        recipe=tuple(tuple(faces[d]) for d in ("up","east","south"))
-        if recipe not in recipes:
-            recipes[recipe]=len(layouts)
+        recipe=tuple(tuple(layers) for layers in faces.values())
+        key = (recipe,tuple(quads),span)
+        if key not in recipes:
+            index = recipes[key] = len(layouts)
             layouts.append(recipe)
-        return recipes[recipe]
+            if quads: planes[index] = quads
+            if span: heights[index] = span
+        return recipes[key]
 
     multipart = {}
     blocks={}
@@ -248,7 +301,7 @@ def bake_assets(archives):
             icon = img.convert("RGBA").crop(rect).resize((SIZE,SIZE),Image.Resampling.NEAREST)
             raw = icon.tobytes()
             if raw not in pixels:
-                if len(sprites)>=8192: raise ValueError("Atlas exceeds 8192 sprites")
+                if len(sprites)>=MAX_SPRITES: raise ValueError(f"Atlas exceeds {MAX_SPRITES} sprites")
                 sprites.append(icon)
                 pixels[raw]=len(sprites)
             icons["minecraft:"+entity]=pixels[raw]
@@ -279,7 +332,7 @@ def bake_assets(archives):
                 square = Image.alpha_composite(outline, square)
             raw = square.tobytes()
             if raw not in pixels:
-                if len(sprites)>=8192: raise ValueError("Atlas exceeds 8192 sprites")
+                if len(sprites)>=MAX_SPRITES: raise ValueError(f"Atlas exceeds {MAX_SPRITES} sprites")
                 sprites.append(square)
                 pixels[raw]=len(sprites)
             icons[":".join(match.groups())]=pixels[raw]
@@ -289,7 +342,7 @@ def bake_assets(archives):
     output=io.BytesIO();atlas.save(output,format="PNG")
     png=output.getvalue()
     file="texture-atlas-"+hashlib.sha256(png).hexdigest()+".png"
-    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"icons":icons},png
+    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"planes":planes,"heights":heights,"icons":icons},png
 
 
 def publish(path, contents):

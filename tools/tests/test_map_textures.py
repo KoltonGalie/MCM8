@@ -18,6 +18,34 @@ def png(color):
 
 
 class MapTextureTest(unittest.TestCase):
+    def test_cutout_geometry_inherits_model_planes_and_keeps_texture_alpha(self):
+        with ZipFile(io.BytesIO(), "w") as pack:
+            def doc(path, obj):
+                pack.writestr("assets/farm/"+path+".json", json.dumps(obj))
+            pixels = Image.new("RGBA",(16,16))
+            pixels.putpixel((8,8),(81,127,31,255))
+            image = io.BytesIO()
+            pixels.save(image,"PNG")
+            pack.writestr("assets/farm/textures/block/sprout.png",image.getvalue())
+            face={"texture":"#stem","tintindex":0}
+            doc("models/block/stem",{"elements":[{
+                "from":[0,0,8],"to":[16,16,8],
+                "rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":True},
+                "faces":{"south":face,"north":face}}]})
+            doc("models/block/sprout",{"parent":"farm:block/stem","textures":{"stem":"farm:block/sprout"}})
+            doc("blockstates/sprout",{"variants":{"":{"model":"farm:block/sprout"}}})
+            index, image = build([pack])
+        layout = index["blocks"]["farm:sprout"][""]
+        quads = index["planes"][layout]
+        self.assertEqual(2,len(quads))
+        slot, *corners = quads[0]
+        self.assertLess(slot,0)
+        self.assertEqual([0,16,16, 16,16,0, 0,0,16],corners)
+        slot = abs(slot)-1
+        atlas = Image.open(io.BytesIO(image))
+        self.assertEqual(0, atlas.getpixel((slot%64*16,slot//64*16))[3])
+        self.assertEqual(255, atlas.getpixel((slot%64*16+8,slot//64*16+8))[3])
+
     def test_nested_mod_multipart_and_xaero_sprite_with_pack_override(self):
         content = io.BytesIO()
         with ZipFile(content, "w") as child:
@@ -69,7 +97,7 @@ class MapTextureTest(unittest.TestCase):
             slots = index["blocks"]["test:log"]
             for axis, expected in (("axis=y", [("red",False),("green",True),("green",True)]),
                                    ("axis=x", [("green",True),("red",False),("green",True)])):
-                for layers,(color,tint) in zip(index["layouts"][slots[axis]],expected,strict=True):
+                for layers,(color,tint) in zip(index["layouts"][slots[axis]][:3],expected,strict=True):
                     slot, = layers
                     self.assertEqual(slot < 0,tint)
                     pos = abs(slot)-1

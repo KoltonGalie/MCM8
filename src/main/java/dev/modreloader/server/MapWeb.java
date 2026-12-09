@@ -19,7 +19,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 final class MapWeb implements AutoCloseable {
-    private record Player(UUID id, String name, double x, double z, String dimension, String skin) {}
+    private record Player(UUID id, String name, double x, double z, String dimension, String skin, float yaw) {}
     private record Live(int online, List<Player> players) {}
     private record OverviewKey(String dimension, int x, int z, int lod) {}
     private record Cached(long until, byte[] bytes) {}
@@ -231,7 +231,7 @@ final class MapWeb implements AutoCloseable {
         if (!positions || labels == null) return List.of();
         return live.players().stream().filter(player -> labels.visible(player.id()))
                 .map(player -> Map.<String, Object>of("name", player.name(), "x", player.x(), "z", player.z(),
-                        "dimension", player.dimension(), "skin", player.skin())).toList();
+                        "dimension", player.dimension(), "skin", player.skin(), "yaw", player.yaw())).toList();
     }
 
     private static Player snapshot(ServerPlayer player) {
@@ -249,7 +249,7 @@ final class MapWeb implements AutoCloseable {
             }
         }
         return new Player(player.getUUID(), player.getGameProfile().getName(), player.getX(), player.getZ(),
-                player.level().dimension().location().toString(), skin);
+                player.level().dimension().location().toString(), skin, net.minecraft.util.Mth.wrapDegrees(player.getYRot()));
     }
 
     private String dimension(String raw) {
