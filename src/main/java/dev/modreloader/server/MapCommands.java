@@ -66,7 +66,7 @@ final class MapCommands {
         if (map == null || map.landmarks() == null) { source.sendFailure(Component.literal("The MCM8 map is unavailable.")); return 0; }
         var token = map.landmarks().pendingVisibility(id);
         return change(source, pins -> pins.visibility(id, visible, token),
-                visible ? "You have opted in to map positions where the server enables them." : "Your map position is hidden.");
+                visible ? "Your position is visible on maps where the server enables player locations." : "Your map position is hidden.");
     }
 
     private static String arg(CommandContext<CommandSourceStack> context, String name) {

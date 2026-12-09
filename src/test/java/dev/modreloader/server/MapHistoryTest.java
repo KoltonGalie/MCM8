@@ -224,7 +224,7 @@ class MapHistoryTest {
         var file = path.resolve("pins.json");
         var landmarks = new MapLandmarks(file, null);
         UUID player = UUID.randomUUID();
-        assertFalse(landmarks.visible(player));
+        assertTrue(landmarks.visible(player));
         landmarks.visibility(player,true,landmarks.pendingVisibility(player));
         assertTrue(new MapLandmarks(file,null).visible(player));
         Object early = landmarks.pendingVisibility(player);
@@ -234,6 +234,27 @@ class MapHistoryTest {
         assertFalse(landmarks.visible(player));
         landmarks.visibility(player,false,latest);
         assertFalse(new MapLandmarks(file,null).visible(player));
+    }
+
+    @Test
+    void migratesLegacyVisibilityOnceAndKeepsNewPlayersVisible(@TempDir Path world) throws Exception {
+        Path data = java.nio.file.Files.createDirectory(world.resolve("playerdata"));
+        Path file = java.nio.file.Files.createDirectory(world.resolve("mcm8-map")).resolve("landmarks.json");
+        UUID shown = UUID.randomUUID(), ambiguous = UUID.randomUUID(), newcomer = UUID.randomUUID();
+        java.nio.file.Files.createFile(data.resolve(shown + ".dat"));
+        java.nio.file.Files.createFile(data.resolve(ambiguous + ".dat_old"));
+        java.nio.file.Files.writeString(file, "{\"pins\":[],\"visible\":[\"" + shown + "\"]}");
+        var map = new MapLandmarks(file, null);
+        assertTrue(map.visible(shown));
+        assertFalse(map.visible(ambiguous));
+        assertTrue(map.visible(newcomer));
+        java.nio.file.Files.createFile(data.resolve(newcomer + ".dat"));
+        assertTrue(new MapLandmarks(file, null).visible(newcomer));
+        map.visibility(ambiguous, true, map.pendingVisibility(ambiguous));
+        map.visibility(shown, false, map.pendingVisibility(shown));
+        var reopened = new MapLandmarks(file, null);
+        assertTrue(reopened.visible(ambiguous));
+        assertFalse(reopened.visible(shown));
     }
 
     private static MapHistory archive(Path path, MutableClock clock, long cap) throws Exception {

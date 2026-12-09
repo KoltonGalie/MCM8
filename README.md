@@ -18,7 +18,7 @@ before playing them without it. To undo the uninstall, close Minecraft and move 
 `mods/`. MCM8 checks for required dependencies among loaded mods and protects server-managed JARs.
 
 Dedicated NeoForge servers can publish a versioned client pack and host a
-browser map with 2D and Angled views, landmarks, opt-in player locations, and
+browser map with 2D and Angled views, landmarks, player locations with a persistent opt-out, and
 private terrain history. Install MCM8 on each client before
 joining a managed server. [Dedicated server setup](docs/guides/dedicated-server.md)
 

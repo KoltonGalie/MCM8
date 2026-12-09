@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Map player visibility in 0.3.11
+
+Servers that enable player positions show new players by default. Each player can hide with `/mcm8map visibility off`. Older worlds retain their recorded opt-ins and preserve privacy for previously saved players whose old preference is ambiguous. Online counts and history remain independent of positions.
+
 ### Live installs of wrapped mods and startup archives in 0.3.10
 
 MCM8 keeps the declared mod payload and its companion libraries together when a NeoForge distribution wraps them in JarJar metadata. The catalog recognizes a startup-only transformation service already provided by the same verified archive, including a locally renamed copy. A first install or changed bootstrap still needs a normal launch.

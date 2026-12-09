@@ -82,7 +82,7 @@ World spawn is automatic. A level-2 Minecraft operator can change landmarks with
 
 Icons and toggleable layers are `base`, `portal`, `town`, and `landmark`, with a separate world spawn layer. Open a pin to copy a link that includes its dimension and coordinates. At low zoom the map hides labels and keeps the icons.
 
-Set `map.players=true` to enable player locations. Each player must still run `/mcm8map visibility on` to appear. `/mcm8map visibility off` suppresses their position immediately in the HTTP feed, and the browser clears it on its next poll. Disconnecting removes the marker as well. When a visible player changes dimension, Follow switches to their new dimension. If their Minecraft profile supplies a skin, the player-head layer uses the official Minecraft texture host. Players' movement stays out of the archive.
+Set `map.players=true` to enable player locations. On 0.3.11 and later, new players appear by default when the server shares positions. Players can use `/mcm8map visibility off` to stay hidden across reconnects and restarts, or `/mcm8map visibility on` to appear again. When upgrading an old world that has saved map preferences, previously saved players who were absent from the old opt-in list stay hidden until they choose to appear. `/mcm8map visibility off` suppresses their position immediately in the HTTP feed, and the browser clears it on its next poll. Disconnecting removes the marker as well. When a visible player changes dimension, Follow switches to their new dimension. If their Minecraft profile supplies a skin, the player-head layer uses the official Minecraft texture host. Players' movement stays out of the archive.
 
 ### Terrain history and sharing
 

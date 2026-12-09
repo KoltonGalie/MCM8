@@ -2824,3 +2824,8 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Tested the packaged JAR in muted Minecraft 1.21.1 / NeoForge 21.1.265 clients on enhanced JBR 21. Ordinary wrapped mod code called a sibling Java library in the original running world. A sibling carrying an unsupported startup service was rejected before its mod became visible. The catalog recognized a renamed, byte-identical Essential 1.5.3 bootstrap that ran at startup. A separate transformation service exercised identity and changed-file checks.
 - Investigated a fresh Essential install separately. Loading its unmodified mod payload with its six runtime libraries reached MixinExtras, which had already selected and initialized a service. A local diagnostic copy redirected that dependency and adapted a development mapping; the resulting client crashed in Essential's first ticks because its dispatcher had never been initialized. The released mod stages the official archive for startup. A friend invite and guest connection were not verified.
 - All 175 automated tests passed. The final JAR also passed Browse regressions for Mouse Tweaks, AppleSkin, JEI with MezzConfig, and the fresh Essential restart choice.
+
+## 2026-12-09 — MCM8 0.3.11
+
+- Changed the per-player default on servers that publish locations. Turning visibility off takes effect on the live feed immediately and persists in the world. Migration keeps old explicit opt-ins and leaves previously saved players with an ambiguous legacy choice hidden. Terrain history does not store positions.
+- All 176 unit tests passed. The packaged JAR served the online count, effective sharing flag, visible players, and dimension metadata from an isolated dedicated Linux NeoForge 21.1.265 server.

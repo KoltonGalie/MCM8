@@ -350,7 +350,7 @@ function jumpPlayer(player) {
 function renderPlayers(positions) {
     $('playerNotice').dataset.positions = String(positions);
     $('playerNotice').textContent = positions
-        ? state.players.length ? '' : 'No opted-in players are visible.'
+        ? state.players.length ? '' : 'No players are currently visible.'
         : 'Player locations are disabled.';
     $('players').replaceChildren(...state.players.map(player => {
         const item = document.createElement('li');

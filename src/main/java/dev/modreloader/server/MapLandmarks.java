@@ -12,24 +12,52 @@ import java.util.function.UnaryOperator;
 
 final class MapLandmarks {
     record Pin(String id, String dimension, double x, double z, String icon, String name, String description) {}
-    record State(List<Pin> pins, Set<UUID> visible) {}
+    record State(List<Pin> pins, Set<UUID> visible, Set<UUID> hidden) {}
     private static final Set<String> ICONS = Set.of("base", "portal", "town", "landmark");
     private static final Gson JSON = new Gson();
     private final Path file;
     private final MapHistory history;
-    private volatile State state = new State(List.of(), Set.of());
+    private volatile State state = new State(List.of(), Set.of(), Set.of());
     private volatile Pin spawn;
     private final Map<UUID, Object> pending = new java.util.concurrent.ConcurrentHashMap<>();
 
     MapLandmarks(Path file, MapHistory history) throws IOException {
         this.file = file;
         this.history = history;
-        if (Files.isRegularFile(file)) {
-            try (Reader input = Files.newBufferedReader(file)) {
-                var loaded = JSON.fromJson(input, State.class);
-                if (loaded != null) state = new State(List.copyOf(loaded.pins()), Set.copyOf(loaded.visible()));
+        if (!Files.isRegularFile(file)) return;
+        State loaded;
+        try (Reader input = Files.newBufferedReader(file)) {
+            loaded = JSON.fromJson(input, State.class);
+        }
+        if (loaded == null || loaded.pins() == null || loaded.visible() == null)
+            throw new IOException("Invalid saved map preferences");
+        boolean legacy = loaded.hidden() == null;
+        Set<UUID> hidden = legacy ? legacyHidden(file, loaded.visible()) : loaded.hidden();
+        var restored = new State(List.copyOf(loaded.pins()), Set.copyOf(loaded.visible()), Set.copyOf(hidden));
+        if (legacy) save(restored);
+        else state = restored;
+    }
+
+    // The old format did not distinguish "off" from a player who never chose. Preserve
+    // that privacy for previously saved players and migrate once, before serving the map.
+    private static Set<UUID> legacyHidden(Path file, Set<UUID> visible) throws IOException {
+        Path players = file.toAbsolutePath().getParent().resolveSibling("playerdata");
+        if (Files.notExists(players)) return Set.of();
+        var hidden = new HashSet<UUID>();
+        try (var entries = Files.newDirectoryStream(players, "*.dat*")) {
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                if (!name.endsWith(".dat") && !name.endsWith(".dat_old")) continue;
+                String prefix = name.substring(0, name.indexOf('.'));
+                try {
+                    UUID id = UUID.fromString(prefix);
+                    if (id.toString().equalsIgnoreCase(prefix) && !visible.contains(id)) hidden.add(id);
+                } catch (IllegalArgumentException ignored) {
+                    // Other files in playerdata do not represent a saved player.
+                }
             }
         }
+        return hidden;
     }
 
     void spawn(BlockPos position) {
@@ -44,7 +72,7 @@ final class MapLandmarks {
         return result;
     }
 
-    boolean visible(UUID id) { return !pending.containsKey(id) && state.visible().contains(id); }
+    boolean visible(UUID id) { return !pending.containsKey(id) && !state.hidden().contains(id); }
 
     Object pendingVisibility(UUID id) {
         var token = new Object();
@@ -53,9 +81,17 @@ final class MapLandmarks {
     }
 
     synchronized void visibility(UUID id, boolean visible, Object token) throws IOException {
-        var ids = new HashSet<>(state.visible());
-        if (visible) ids.add(id); else ids.remove(id);
-        save(new State(state.pins(), Set.copyOf(ids)));
+        if (pending.get(id) != token) return;
+        var shown = new HashSet<>(state.visible());
+        var hidden = new HashSet<>(state.hidden());
+        if (visible) {
+            shown.add(id);
+            hidden.remove(id);
+        } else {
+            hidden.add(id);
+            shown.remove(id);
+        }
+        save(new State(state.pins(), Set.copyOf(shown), Set.copyOf(hidden)));
         pending.remove(id, token);
     }
 
@@ -66,7 +102,7 @@ final class MapLandmarks {
         validate(pin);
         var pins = new ArrayList<>(state.pins());
         pins.add(pin);
-        save(new State(List.copyOf(pins), state.visible()));
+        save(new State(List.copyOf(pins), state.visible(), state.hidden()));
         if (history != null) history.landmark(new MapHistory.LandmarkEvent("added", null, pin));
     }
 
@@ -82,7 +118,7 @@ final class MapLandmarks {
                 validate(after);
                 pins.set(i, after);
             }
-            save(new State(List.copyOf(pins), state.visible()));
+            save(new State(List.copyOf(pins), state.visible(), state.hidden()));
             if (history != null) history.landmark(new MapHistory.LandmarkEvent(after == null ? "removed" : "edited", before, after));
             return;
         }
