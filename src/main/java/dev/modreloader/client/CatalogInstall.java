@@ -22,6 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.loading.VersionSupportMatrix;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -214,7 +215,7 @@ final class CatalogInstall {
         }
         for (Candidate candidate : candidates) {
             for (ModInspection.Dependency dependency : candidate.inspection().dependencies()) {
-                if (dependency.required()) checkDependency(dependency, installing, loaded);
+                if (dependency.required()) checkDependency(candidate.download().filename(), dependency, installing, loaded);
             }
         }
         checkStagedIds(mods, installing.keySet(), launchEntries, loaded, matchedStaged);
@@ -448,18 +449,23 @@ final class CatalogInstall {
         batch.failure().accept(Component.literal("The JARs loaded, but returning to the previous world was not confirmed."));
     }
 
-    private static void checkDependency(ModInspection.Dependency dependency, Map<String, String> installing,
+    private static void checkDependency(String filename, ModInspection.Dependency dependency, Map<String, String> installing,
                                         ModList loaded) throws IOException {
         String id = dependency.modId();
         String selected = installing.get(id);
-        if (selected == null && !dependency.satisfied()) throw new IOException("Missing required dependency " + id + ".");
+        if (selected == null && !dependency.satisfied()) throw new IOException(filename + " requires missing dependency " + id + ".");
         if (selected == null) {
             var container = loaded.getModContainerById(id);
             if (container.isEmpty()) return; // FML will validate a dependency bundled inside this JAR.
             selected = container.get().getModInfo().getVersion().toString();
         }
-        if (!dependency.accepts(selected))
-            throw new IOException(id + " " + selected + " does not match " + dependency.versionRange() + ".");
+        // Match FML's ModSorter, including the running loader's compatibility overrides.
+        String version = selected;
+        if (dependency.constraint() != null && !VersionSupportMatrix.testVersionSupportMatrix(
+                dependency.constraint(), id, "mod", (ignored, range) -> dependency.accepts(version) || "0.0NONE".equals(version))) {
+            throw new IOException(filename + " requires " + id + " " + dependency.versionRange()
+                    + ". The selected version is " + version + ".");
+        }
     }
 
     private static void checkStagedIds(Path mods, Set<String> installing, Set<String> launchEntries,

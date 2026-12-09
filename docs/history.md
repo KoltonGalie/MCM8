@@ -2806,3 +2806,8 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Connected the consent-based JetBrains installer to the main dashboard and Prism's native instance launch. Prism keeps the approved local Java override. A failed replacement restores the previous Java settings when the player has not changed them.
 - Registered embedded NeoForge language services before their consumers. Verified Kotlin for Forge 5.13.0 and an independent test provider with a differently named service.
 - Added a confirmed uninstall that archives the selected physical JAR after shutdown. Verified the archive contents, the saved world and a subsequent launch with the mod absent.
+
+## 2026-12-09 — MCM8 0.3.8
+
+- Fixed a false catalog rejection when the running NeoForge loader accepts a compatibility alias. Genuine dependency errors now identify the requesting archive.
+- Verified the packaged JAR with JEI 19.76.1.484 and MezzConfig 0.7.3 in a running world, including an inventory search after reopening the save. All 172 automated tests passed.

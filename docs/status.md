@@ -5,6 +5,17 @@
 
 ## MCM8 fork
 
+### Catalog version checks in 0.3.8
+
+Catalog preflight now uses NeoForge’s active mod version support matrix for required
+dependencies. On Minecraft 1.21.1 with NeoForge 21.1.265 and enhanced JBR 21,
+the catalog installed JEI 19.76.1.484 and standalone MezzConfig 0.7.3 in a
+running singleplayer world. MCM8 reopened the same save in the original JVM.
+The inventory overlay appeared and its diamond search returned 15 item stacks,
+including the vanilla diamond. In-game checks accepted the loader’s Minecraft
+and NeoForge compatibility aliases, rejected a Minecraft 1.21.2 minimum, and
+rejected the same exclusive upper bound on an unrelated dependency.
+
 ### Prism setup, embedded language providers and uninstall in 0.3.7
 
 On Windows with Prism 12.0.0, Minecraft 1.21.1 and NeoForge 21.1.268, a
