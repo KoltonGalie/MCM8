@@ -74,6 +74,19 @@ MCM8 0.3.13 adds `/map/blocks/{dimension-index}/{chunk-x}/{chunk-z}` for the liv
 
 The existing `/map/dimensions`, `/map/players`, and `/map/tile/{dimension-index}/{chunk-x}/{chunk-z}` GET routes remain available. The new viewer also uses `/map/online`, `/map/landmarks`, `/map/overview/…`, and `/map/history/…`. Proxy the whole `/map/` prefix, including the viewer script. Keep the listener on loopback and forward HTTPS requests, including the Authorization header. Keep proxy caching disabled for these routes.
 
+### Close-up block textures
+
+Starting with 0.3.14, live Angled views can draw Minecraft textures on the exposed top, east and south faces. Prepare the atlas on a machine with Python, Pillow and a Minecraft 1.21.1 client installation. Run this from the MCM8 source checkout:
+
+```sh
+python -m pip install Pillow
+python tools/map_textures.py --output map-textures /path/to/minecraft-1.21.1-client.jar
+```
+
+Append additional mod JARs or resource-pack ZIPs to the command in increasing priority. Choose sources you are entitled to use on the map. Copy the generated `texture-atlas-<sha256>.png` first, then `texture-index.json`, to the server instance's `config/mcm8-map-textures/` directory. Both files must be readable by Minecraft. Reload the browser after changing packs. The release contains the renderer; game and pack artwork stays in the administrator-provided atlas.
+
+The atlas samples pixel art at 16×16 per face. Supported block-state variants choose face artwork and orientation, including horizontal log ends. Biome tint applies to the layers marked for tinting. Animated blocks use a still frame. Partial models can use their own representative texture. Unresolved multipart or custom models keep their existing map rendering. Wide zoom and archive playback use their existing terrain data.
+
 ### Landmarks and player labels
 
 World spawn is automatic. A level-2 Minecraft operator can change landmarks with commands. Run `add` and `move` at the intended location. Console automation can use Minecraft's `execute in … positioned … run` prefix.

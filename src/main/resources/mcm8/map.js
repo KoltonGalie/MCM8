@@ -59,13 +59,14 @@ function shade(rgb, brightness) {
 }
 
 // Per column, faces arrive from the highest saved block down. Empty columns are valid.
-function blockColumns(faces) {
+function blockColumns(faces,palette,faceStates) {
   if (!Array.isArray(faces) || faces.length % 4 || faces.length > 131072) return null;
   const columns = Array.from({length:256}, () => []);
   for (let i = 0; i < faces.length; i += 4) {
     const p = faces[i];
     if (!Number.isInteger(p) || p < 0 || p > 255) return null;
-    columns[p].push(faces[i+1], faces[i+2], faces[i+3]);
+    const key = palette?.[faceStates?.[i/4]];
+    columns[p].push(faces[i+1], faces[i+2], faces[i+3], typeof key === "string" ? key : null);
   }
   return columns;
 }
@@ -124,8 +125,11 @@ function drawFrame() {
             continue;
         }
         if (cell.blocks) {
-            for (let i = cell.blocks.length - 3; i >= 0; i -= 3) {
+            for (let i = cell.blocks.length - 4; i >= 0; i -= 4) {
                 const by = cell.blocks[i] - base, flags = cell.blocks[i+1], color = cell.blocks[i+2];
+                const [px,py] = project(x,z,by);
+                if (globalThis.MCM8Textures?.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,.5*size,
+                        .42*size,by === top ? light : 1,draw)) continue;
                 const b = project(x+1,z,by), c = project(x+1,z+1,by), d = project(x,z+1,by);
                 if (flags & 2) face([b,c,project(x+1,z+1,by-1),project(x+1,z,by-1)],shade(color,.70));
                 if (flags & 4) face([d,c,project(x+1,z+1,by-1),project(x,z+1,by-1)],shade(color,.83));
@@ -266,7 +270,7 @@ async function readTile(path,x,z,signal,archive) {
     const cached = tileCache.get(path);
     if (cached && cached.until > Date.now()) return cached.data;
     const tile = await fetchJson(path,signal,archive);
-    const data = tile ? {...tile,columns:blockColumns(tile.faces),x,z} : null;
+    const data = tile ? {...tile,columns:blockColumns(tile.faces,tile.palette,tile.faceStates),x,z} : null;
     if (tileCache.size >= 420) tileCache.delete(tileCache.keys().next().value);
     tileCache.set(path,{data,until:Date.now()+(archive ? 12000 : 7000)});
     return data;

@@ -16,7 +16,12 @@ class ExposedTerrainTest {
         var states = new CompoundTag();
         var palette = new ListTag();
         for (String name : NAMES) {
-            var tag = new CompoundTag(); tag.putString("Name","minecraft:" + name); palette.add(tag);
+            var tag = new CompoundTag(); tag.putString("Name","minecraft:" + name);
+            if (name.equals("oak_log")) {
+                var properties = new CompoundTag(); properties.putString("axis","x");
+                tag.put("Properties",properties);
+            }
+            palette.add(tag);
         }
         long[] data = new long[256], heights = new long[22];
         for (int i = 0; i < 4096; i++) {
@@ -60,6 +65,18 @@ class ExposedTerrainTest {
         assertEquals('b',flags(faces,8,6,8)>>3);
         for (int y=1;y<6;y++) assertEquals(0,flags(faces,8,y,8));
         assertEquals(0,flags(faces,12,1,12)); // floor inside the sealed void
+    }
+
+    @Test void keepsTextureStatesAlignedWithSavedFaces() {
+        var chunks = new ExposedTerrain.Decoded[9];
+        chunks[4] = chunk(i -> (i >> 8) == 0 ? 1 : (i == 256 ? 2 : 0));
+        var tile = ExposedTerrain.build(chunks,0,(name,biome,index)->0x123456);
+        assertEquals(tile.faces().length / 4,tile.faceStates().length);
+        assertEquals(2,tile.palette().length);
+        for (int i=0; i<tile.faceStates().length; i++) {
+            String expected = tile.faces()[4*i+1] == 1 ? "minecraft:oak_log[axis=x]" : "minecraft:stone";
+            assertEquals(expected,tile.palette()[tile.faceStates()[i]]);
+        }
     }
 
     @Test void seamUsesSavedNeighborAndUnknownEdgesStayClosed() {

@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Close-up block textures in 0.3.14
+
+The hosted and bundled Angled viewers resolve saved state IDs against an administrator-generated texture atlas. On a separate Linux NeoForge server, two log orientations, a tree canopy, a bridge and its open span survived saving and decoding. Both browser renderers matched sampled oak bark, end grain, plank pixels and tinted leaf transparency from the 1.21.1 client assets.
+
 ### Close-up Angled geometry in 0.3.13
 
 Live Angled views request exterior block faces from saved chunks at close zoom. The hosted and bundled viewers both rendered a Linux test world's tree trunk, canopy, bridge supports and open span. Removing a deck block at a region boundary refreshed the neighbouring block's exposed side after the next save. Regular tiles and historical comparisons retain the surface format.

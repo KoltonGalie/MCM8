@@ -11,6 +11,9 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import net.neoforged.fml.loading.FMLPaths;
 import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
@@ -31,7 +34,8 @@ final class MapWeb implements AutoCloseable {
     private final Map<OverviewKey, Cached> overview = new LinkedHashMap<>(32, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<OverviewKey, Cached> entry) { return size() > 256; }
     };
-    private final byte[] page, script;
+    private final byte[] page, script, textureScript;
+    private final Path textures = FMLPaths.CONFIGDIR.get().resolve("mcm8-map-textures");
     private volatile Live live = new Live(0, List.of());
     private volatile MapHistory history;
     private volatile MapLandmarks landmarks;
@@ -42,6 +46,7 @@ final class MapWeb implements AutoCloseable {
         this.password = password;
         page = resource("/mcm8/map.html");
         script = resource("/mcm8/map.js");
+        textureScript = resource("/mcm8/face-textures.js");
         positions = Boolean.parseBoolean(options.getProperty("map.players", "false"));
         historyAccess = options.getProperty("map.history.access", "private");
         if (!Set.of("off", "private", "public").contains(historyAccess)) throw new IOException("Invalid map.history.access");
@@ -125,6 +130,21 @@ final class MapWeb implements AutoCloseable {
             }
             if (path.equals("/map/")) {
                 ServerWeb.send(exchange, 200, "text/html; charset=utf-8", page);
+                return;
+            }
+            if (path.equals("/map/face-textures.js")) {
+                ServerWeb.send(exchange, 200, "text/javascript; charset=utf-8", textureScript);
+                return;
+            }
+            boolean index = path.equals("/map/texture-index.json");
+            if (index || path.matches("/map/texture-atlas-[0-9a-f]{64}\\.png")) {
+                Path file = textures.resolve(path.substring("/map/".length()));
+                if (Files.isSymbolicLink(textures) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                        || Files.size(file) > (index ? 4 : 16) * 1024 * 1024) {
+                    ServerWeb.send(exchange, 404, "text/plain", EMPTY);
+                } else {
+                    ServerWeb.send(exchange, 200, index ? "application/json" : "image/png", Files.readAllBytes(file));
+                }
                 return;
             }
             if (path.equals("/map/viewer.js")) {

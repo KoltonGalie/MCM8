@@ -6,6 +6,8 @@ import net.minecraft.nbt.Tag;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.stream.Collectors;
 import java.util.function.Predicate;
 
 /** Read-only cut of saved block states. Coordinates in a slice include an eight-block border. */
@@ -18,6 +20,7 @@ final class ExposedTerrain {
 
     static final class Section {
         final String[] names;
+        final String[] stateKeys;
         final boolean[] air;
         final int bits;
         final long[] data;
@@ -28,9 +31,13 @@ final class ExposedTerrain {
             var states = tag.getCompound("block_states");
             var palette = states.getList("palette", Tag.TAG_COMPOUND);
             names = new String[palette.size()];
+            stateKeys = new String[names.length];
             air = new boolean[names.length];
             for (int i = 0; i < names.length; i++) {
                 names[i] = palette.getCompound(i).getString("Name");
+                var props = palette.getCompound(i).getCompound("Properties");
+                stateKeys[i] = props.isEmpty() ? names[i] : names[i] + props.getAllKeys().stream().sorted()
+                        .map(key -> key + "=" + props.getString(key)).collect(Collectors.joining(",", "[", "]"));
                 air[i] = invisible.test(names[i]);
             }
             bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(names.length - 1));
@@ -74,7 +81,7 @@ final class ExposedTerrain {
         int get(String name, CompoundTag biomes, int index);
     }
 
-    record Tile(int[] heights, int[] colors, String materials, int[] faces) {}
+    record Tile(int[] heights, int[] colors, String materials, int[] faces, String[] palette, int[] faceStates) {}
 
     // Each visible voxel has four integers: column, saved Y, exposed directions + material, RGB.
     // The client draws in column depth order and from bottom to top inside each column.
@@ -101,6 +108,8 @@ final class ExposedTerrain {
         char[] materials = new char[256];
         Arrays.fill(materials, '.');
         int[] faces = new int[2048];
+        int[] faceStates = new int[faces.length / 4];
+        var palette = new LinkedHashMap<String,Integer>();
         int used = 0;
         boolean overflow = false;
         var above = new byte[AREA];
@@ -153,7 +162,11 @@ final class ExposedTerrain {
                 if (colors[p] == 0) { renderedHeights[p] = y; colors[p] = rgb; materials[p] = material; }
                 if (overflow) continue;
                 if (used == MAX_FACE_INTS) { overflow = true; continue; }
-                if (used == faces.length) faces = Arrays.copyOf(faces, faces.length * 2);
+                if (used == faces.length) {
+                    faces = Arrays.copyOf(faces, faces.length * 2);
+                    faceStates = Arrays.copyOf(faceStates, faceStates.length * 2);
+                }
+                faceStates[used / 4] = palette.computeIfAbsent(section.stateKeys[states[i]], key -> palette.size());
                 faces[used++] = p;
                 faces[used++] = y;
                 faces[used++] = (material << 3) | mask;
@@ -162,7 +175,8 @@ final class ExposedTerrain {
             byte[] swap = above; above = layer; layer = swap;
         }
         return new Tile(renderedHeights, colors, new String(materials),
-                overflow ? null : Arrays.copyOf(faces, used));
+                overflow ? null : Arrays.copyOf(faces, used), overflow ? null : palette.keySet().toArray(String[]::new),
+                overflow ? null : Arrays.copyOf(faceStates, used / 4));
     }
 
     private static int visit(byte[] layer, int[] queue, int end, int p) {
