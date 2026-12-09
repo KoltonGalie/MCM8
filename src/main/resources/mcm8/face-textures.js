@@ -1,35 +1,94 @@
 "use strict";
-// Map coordinates are X east and Z south. A clockwise quarter-turn maps east to viewer south.
+// Orthographic camera. Bearing is relative to the original southeast-facing view.
 globalThis.MCM8Camera = (() => {
-  function rotate(x,z,turn) {
-    switch (turn & 3) {
-      case 1: return [-z,x];
-      case 2: return [-x,-z];
-      case 3: return [z,-x];
-      default: return [x,z];
+  const radians = Math.PI / 180;
+  const number = (value, fallback) => value == null || value === "" || !Number.isFinite(+value) ? fallback : +value;
+  function pose(rotation, tilt) {
+    const bearing = ((number(rotation,0) % 360) + 360) % 360;
+    const pitch = Math.max(20, Math.min(75, number(tilt,30)));
+    const angle = (45 + bearing) * radians;
+    const clean = n => Math.abs(n) < 1e-10 ? 0 : n;
+    const dx = clean(Math.SQRT2*Math.sin(angle)), dz = clean(Math.SQRT2*Math.cos(angle));
+    const xx = dz, zx = -dx, xy = dx*Math.sin(pitch*radians), zy = dz*Math.sin(pitch*radians);
+    const heightScale=.43/Math.cos(30*radians);
+    const rise=heightScale*Math.cos(pitch*radians), heightDepth=heightScale*Math.tan(pitch*radians);
+    const det = xx*zy-zx*xy;
+    const project = (x,z,y=0) => [xx*x+zx*z,xy*x+zy*z-rise*y];
+    const inverse = (u,v) => [(u*zy-v*zx)/det,(v*xx-u*xy)/det];
+    // Face origin and U axis for top, east, south, west, north, in atlas order.
+    const sides = [
+      {mask:1,u:xx,v:xy,w:zx,h:zy,x:0,y:0},
+      {mask:2,u:-zx,v:-zy,x:xx+zx,y:xy+zy},
+      {mask:4,u:xx,v:xy,x:zx,y:zy},
+      {mask:2048,u:zx,v:zy,x:0,y:0},
+      {mask:4096,u:-xx,v:-xy,x:xx,y:xy}
+    ];
+    const xFace=dx>0 ? 1 : 3, zFace=dz>0 ? 2 : 4;
+    const visible=[...(dx ? [xFace] : []), ...(dz ? [zFace] : []),0];
+    function heading(yaw,angled) {
+      const a=yaw*radians, x=-Math.sin(a), z=Math.cos(a);
+      return angled ? Math.atan2(xy*x+zy*z,xx*x+zx*z) : Math.atan2(z,x);
     }
+    function solid(g,flags,px,py,scale,xWall,zWall,top,xColor,zColor) {
+      for (const dir of visible) {
+        const f=sides[dir];
+        if (!(flags & f.mask)) continue;
+        const wall=dir===xFace ? xWall : zWall;
+        if (dir && !(wall>0)) continue;
+        const ax=px+f.x*scale, ay=py+f.y*scale, u=f.u*scale, v=f.v*scale;
+        const w=dir ? 0 : f.w*scale, h=dir ? wall : f.h*scale;
+        g.fillStyle=dir===0 ? top : dir===xFace ? xColor : zColor;
+        g.beginPath(); g.moveTo(ax,ay); g.lineTo(ax+u,ay+v); g.lineTo(ax+u+w,ay+v+h);
+        g.lineTo(ax+w,ay+h); g.closePath(); g.fill();
+      }
+    }
+    return {bearing,pitch,xx,xy,zx,zy,dx,dz,rise,heightDepth,project,inverse,heading,sides,visible,solid,
+      depth:(x,z)=>dx*x+dz*z};
   }
-  function origin(x,z,step,t) {
-    return [x+(t===2 || t===3 ? step : 0), z+(t===1 || t===2 ? step : 0)];
+  // In Angled view a single drag orbits by default. Pan mode reverses the modifier.
+  function gestures(canvas,button,api) {
+    const points=new Map();
+    let orbit=true, alternate=false, movedCamera=false;
+    button.setAttribute("aria-pressed","true");
+    button.title="Drag sideways to rotate and vertically to tilt. Turn Orbit off to pan.";
+    button.onclick=()=>{orbit=!orbit;button.setAttribute("aria-pressed",String(orbit));};
+    const summary=()=>{
+      const [a,b]=points.values();
+      return b ? {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(a.x-b.x,a.y-b.y)} : a;
+    };
+    canvas.addEventListener("contextmenu",e=>{if(api.angled()) e.preventDefault();});
+    canvas.addEventListener("pointerdown",e=>{
+      if(points.size>=2 || (e.button!==0 && !(api.angled() && e.button===2))) return;
+      if(!points.size) alternate=e.button===2 || e.shiftKey;
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove",e=>{
+      if(!points.has(e.pointerId)) {api.hover?.(e);return;}
+      const a=summary();points.set(e.pointerId,{x:e.clientX,y:e.clientY});const b=summary();
+      if(points.size===1 && api.angled() && orbit!==alternate) {
+        api.orient((b.x-a.x)*.4,(a.y-b.y)*.25); movedCamera=true;
+      } else api.pan(a,b,a.span>0 && b.span>0 ? b.span/a.span : 1);
+    });
+    const finish=e=>{
+      if(!points.delete(e.pointerId)) return;
+      if(!points.size && movedCamera) {movedCamera=false;api.finish();}
+    };
+    for(const name of ["pointerup","pointercancel","lostpointercapture"]) canvas.addEventListener(name,finish);
+    canvas.addEventListener("keydown",e=>{
+      if(!api.angled() || !e.shiftKey) return;
+      const deltas={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,5],ArrowDown:[0,-5]};
+      if(!Object.hasOwn(deltas,e.key)) return;
+      e.preventDefault(); e.stopImmediatePropagation(); api.orient(...deltas[e.key]); api.finish();
+    },true);
+    return points;
   }
-  function depth(x,z,t) { const [u,v]=rotate(x,z,t); return u+v; }
-  function flags(raw,t) {
-    const east=2,south=4,west=2048,north=4096;
-    return (raw & 2041) | (raw & [east,north,west,south][t] ? 2 : 0)
-                        | (raw & [south,east,north,west][t] ? 4 : 0);
-  }
-  function heading(yaw,angled,turn,tilt) {
-    const a=yaw*Math.PI/180;
-    const [u,v]=rotate(-Math.sin(a),Math.cos(a),angled?turn:0);
-    return angled ? Math.atan2((u+v)*tilt,u-v) : Math.atan2(v,u);
-  }
-  const readTurn = degrees => [0,90,180,270].indexOf(Number(degrees)) < 0 ? 0 : Number(degrees)/90;
-  return {rotate,origin,depth,flags,heading,readTurn};
+  return {pose,gestures,allFaces:1|2|4|2048|4096};
 })();
 
 // Shared by the built-in map and the hosted viewer. Atlas slots are signed and one-based.
 globalThis.MCM8Textures = (() => {
-  const size = 16, directions = [1,2,4];
+  const size = 16;
   const states = new Map(), sprites = new Map();
   let catalog, pixels, stride, slots, loading = false, retry = 0;
 
@@ -131,31 +190,27 @@ globalThis.MCM8Textures = (() => {
     return canvas;
   }
 
-  // Both viewers use fixed projection angles. Cache the visible, depth-ordered faces per layout and angle.
+  // Camera-specific geometry is discarded on the next orbit. Sprites stay cached.
   const projectedModels = new Map();
-  function modelFaces(id, slope, rise, turn) {
-    const key = id + "/" + turn + "/" + slope.toFixed(5) + "/" + rise.toFixed(5);
-    if (projectedModels.has(key)) return projectedModels.get(key);
+  let modelCamera;
+  function modelFaces(id, camera) {
+    if (modelCamera !== camera) { projectedModels.clear(); modelCamera = camera; }
+    if (projectedModels.has(id)) return projectedModels.get(id);
     const visible = [];
     for (const [slot, ax,ay,az, bx,by,bz, dx,dy,dz] of catalog.planes[id]) {
-      const [ox,oz]=MCM8Camera.origin(0,0,16,turn);
-      const project = (x,y,z) => {
-        const [u,v]=MCM8Camera.rotate(x-ox,z-oz,turn);
-        return [(u-v)/16, ((u+v)*slope+(16-y)*rise)/16];
-      };
+      const project = (x,y,z) => camera.project(x/16,z/16,(y-16)/16);
       const [x,y] = project(ax,ay,az), [u,v] = project(bx,by,bz), [s,t] = project(dx,dy,dz);
       const ux=u-x, uy=v-y, vx=s-x, vy=t-y;
       if (ux*vy-uy*vx <= 1e-8) continue;
-      const depth=MCM8Camera.depth(bx+dx,bz+dz,turn)+(by+dy)*2*slope/rise;
+      const depth=camera.depth(bx+dx,bz+dz)+(by+dy)*camera.heightDepth;
       visible.push({slot,x,y,ux,uy,vx,vy,depth});
     }
     visible.sort((a,b)=>a.depth-b.depth);
-    if (projectedModels.size>=2048) projectedModels.clear();
-    projectedModels.set(key,visible);
+    projectedModels.set(id,visible);
     return visible;
   }
 
-  function paint(g, key, flags, rgb, px, py, half, slope, rise, light, redraw, turn=0) {
+  function paint(g,key,flags,rgb,px,py,scale,camera,light,redraw) {
     if (!key) return false;
     if (!catalog) {
       if (!loading && Date.now()>=retry) load(redraw);
@@ -163,42 +218,32 @@ globalThis.MCM8Textures = (() => {
     }
     const id=layoutFor(key), faces=catalog.layouts[id];
     if (catalog.planes?.[id]) {
-      g.save();
-      g.imageSmoothingEnabled=false;
-      for (const f of modelFaces(id,slope/half,rise/half,turn)) {
+      g.save(); g.imageSmoothingEnabled=false;
+      for (const f of modelFaces(id,camera)) {
         const image=sprite("plane"+f.slot,0,[f.slot],rgb,light);
         g.save();
-        g.transform(f.ux*half/size,f.uy*half/size,f.vx*half/size,f.vy*half/size,px+f.x*half,py+f.y*half);
-        g.drawImage(image,0,0);
-        g.restore();
+        g.transform(f.ux*scale/size,f.uy*scale/size,f.vx*scale/size,f.vy*scale/size,px+f.x*scale,py+f.y*scale);
+        g.drawImage(image,0,0); g.restore();
       }
       g.restore();
       return true;
     }
-    const sides=[0,[1,4,3,2][turn],[2,1,4,3][turn]];
-    if (!faces || directions.some((mask,i) => (flags & mask) && !faces[sides[i]]?.length)) return false;
+    if (!faces || camera.visible.some(dir => (flags & camera.sides[dir].mask) && !faces[dir]?.length)) return false;
     const span = catalog.heights?.[id];
+    let rise=camera.rise*scale;
     if (span) {
       py += (1-span[1]/16)*rise;
       rise *= (span[1]-span[0])/16;
     }
-    g.save();
-    g.imageSmoothingEnabled=false;
-    // The PNG's U axis points north on east faces, east on south faces and east on the top.
-    function draw(dir,brightness,a,b,c,d,tx,ty) {
-      const image=sprite(id,dir,faces[dir],rgb,brightness);
-      g.save(); g.transform(a/size,b/size,c/size,d/size,tx,ty);
+    for (const dir of camera.visible) {
+      const f=camera.sides[dir];
+      if (!(flags & f.mask)) continue;
+      const image=sprite(id,dir,faces[dir],rgb,dir===0 ? light : dir%2 ? .66 : .83);
+      g.save(); g.imageSmoothingEnabled=false;
+      g.transform(f.u*scale/size,f.v*scale/size,dir ? 0 : f.w*scale/size,
+        dir ? rise/size : f.h*scale/size,px+f.x*scale,py+f.y*scale);
       g.drawImage(image,0,0); g.restore();
     }
-    if (flags&2) draw(sides[1],.66,half,-slope,0,rise,px,py+2*slope);
-    if (flags&4) draw(sides[2],.83,half,slope,0,rise,px-half,py+slope);
-    if (flags&1) {
-      const [ux,uz]=MCM8Camera.rotate(1,0,turn), [vx,vz]=MCM8Camera.rotate(0,1,turn);
-      const [ox,oz]=MCM8Camera.origin(0,0,1,turn);
-      const [u,v]=MCM8Camera.rotate(-ox,-oz,turn);
-      draw(0,light,(ux-uz)*half,(ux+uz)*slope,(vx-vz)*half,(vx+vz)*slope,px+(u-v)*half,py+(u+v)*slope);
-    }
-    g.restore();
     return true;
   }
   function top(g,key,rgb,a,b,d,redraw) {

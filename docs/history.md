@@ -2835,3 +2835,7 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Added the **Send to server** action for installed mods and a bounded operator upload inbox. Level-four approval promotes a reviewed JAR to the instance.
 - Added material classifications to live full-detail tiles. Saved leaf and grass columns were checked in a dedicated NeoForge 21.1.265 world. Normal terrain recording still uses the original tile encoding.
 - Tested with a muted 1.21.1 NeoForge client and a separate Linux server. Confirmed regular-player rejection, bad checksum rejection, a multi-block operator upload via the Installed tab, and separate approval with byte-for-byte verification.
+
+### 2026-12-09 — Free orbit on the web map (0.3.17)
+
+Both web viewers project exposed faces and cutout models using continuous bearing and pitch. Headless Chrome exercised mouse and touch drags against 12 saved chunks in the bundled viewer and the hosted candidate. Checks covered center and zoom stability, tilt limits, projected headings, two-finger zoom, panning, and reopening a shared angle. The hosted panel bundles the camera and texture renderer so it can serve the new controls with the 0.3.16 terrain backend.

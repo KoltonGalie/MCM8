@@ -57,16 +57,16 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
 .marker.has-heading{transform:translate(-13px,-50%)}.has-heading .label{margin-left:11px}
 .has-heading::before{content:"";position:absolute;top:50%;left:13px;width:9px;height:9px;pointer-events:none;background:#fff1a7;clip-path:polygon(100% 50%,0 0,20% 50%,0 100%);transform:translate(-50%,-50%) rotate(var(--heading)) translateX(10px);filter:drop-shadow(0 0 1px #18282e)}
 </style>
-<script src="face-textures.js" defer></script>
+<script src="face-textures.js?v=orbit1" defer></script>
 <script src="map-layers.js?v=1" defer></script>
-<script src="viewer.js?v=angles1" defer></script>
+<script src="viewer.js?v=orbit1" defer></script>
 </head>
 <body>
 <header>
   <strong>MCM8 World Map</strong>
   <label>Dimension <select id="dimension" aria-label="Dimension"></select></label>
   <fieldset aria-label="Map view"><button id="flat" aria-pressed="true">2D</button><button id="angled" aria-pressed="false">Angled</button></fieldset>
-  <fieldset id="rotation" aria-label="Rotate map" hidden><button id="turnLeft" title="Rotate left" aria-label="Rotate left">↶</button><button id="turnRight" title="Rotate right" aria-label="Rotate right">↷</button></fieldset>
+  <fieldset id="rotation" aria-label="Rotate map" hidden><button id="orbit" type="button" aria-pressed="true">Orbit</button><button id="turnLeft" title="Rotate left" aria-label="Rotate left">↶</button><button id="turnRight" title="Rotate right" aria-label="Rotate right">↷</button></fieldset>
   <fieldset aria-label="Map mode"><button id="live" aria-pressed="true">Live</button><button id="history" aria-pressed="false">History</button></fieldset>
   <form id="locate"><input id="x" type="number" aria-label="Block X" required><input id="z" type="number" aria-label="Block Z" required><button>Go</button></form>
   <output id="online" aria-label="Online player count"></output>
@@ -101,7 +101,7 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
     </section>
   </aside>
   <section class="map" aria-label="World map">
-    <canvas aria-label="Terrain map"></canvas>
+    <canvas tabindex="0" aria-label="Terrain map. In Angled view drag to orbit or use Shift and the arrow keys."></canvas>
     <div id="markers"></div>
     <div id="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div>
     <section id="pinCard" hidden aria-label="Landmark details">

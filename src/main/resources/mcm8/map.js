@@ -9,11 +9,11 @@ const layerNames = {spawn:'World spawn', base:'Bases', portal:'Portals', town:'T
 const layers = new Set(Object.keys(layerNames));
 const date = value => new Date(value).toLocaleString();
 const state = {
-    dimensions:[], dimension:0, x:0, z:0, zoom:4, angled:false, turn:0, lod:0, pins:[], players:[],
+    dimensions:[], dimension:0, x:0, z:0, zoom:4, angled:false, camera:MCM8Camera.pose(), lod:0, pins:[], players:[],
     following:null, history:false, at:null, compare:null, archive:null, auth:null,
     terrain:new Map(), reference:new Map(), viewport:null
 };
-let drag, timer, frame, playback, terrainRequest, requestNumber = 0, playersBusy = false;
+let timer, frame, playback, terrainRequest, requestNumber = 0, playersBusy = false;
 const tileCache = new Map();
 
 for (const [id, name] of Object.entries(layerNames)) {
@@ -32,17 +32,15 @@ for (const [id, name] of Object.entries(layerNames)) {
 }
 
 function project(x, z, elevation = 0) {
-    const [dx,dz] = MCM8Camera.rotate(x-state.x,z-state.z,state.angled ? state.turn : 0), scale=state.zoom;
-    return state.angled
-        ? [canvas.clientWidth / 2 + (dx - dz) * scale, canvas.clientHeight / 2 + (dx + dz) * scale * .5 - elevation * scale * .42]
-        : [canvas.clientWidth / 2 + dx * scale, canvas.clientHeight / 2 + dz * scale];
+    const dx=x-state.x, dz=z-state.z;
+    const [u,v]=state.angled ? state.camera.project(dx,dz,elevation) : [dx,dz];
+    return [canvas.clientWidth/2+u*state.zoom,canvas.clientHeight/2+v*state.zoom];
 }
 
-function unproject(x, y) {
-    const dx = (x - canvas.clientWidth / 2) / state.zoom;
-    const dy = (y - canvas.clientHeight / 2) / state.zoom;
-    const [x1,z1] = state.angled ? MCM8Camera.rotate(dx/2+dy,dy-dx/2,-state.turn) : [dx,dy];
-    return [state.x+x1,state.z+z1];
+function unproject(x,y) {
+    const u=(x-canvas.clientWidth/2)/state.zoom, v=(y-canvas.clientHeight/2)/state.zoom;
+    const [dx,dz]=state.angled ? state.camera.inverse(u,v) : [u,v];
+    return [state.x+dx,state.z+dz];
 }
 
 function face(points, color) {
@@ -105,23 +103,22 @@ function drawFrame() {
     const step = 2 ** state.lod, grid = cells(state.terrain, step);
     const older = state.history && state.compare !== null ? cells(state.reference, step) : null;
     const ordered = [...grid.values()];
-    const turn=state.angled ? state.turn : 0;
-    if (state.angled) ordered.sort((a,b)=>MCM8Camera.depth(a.x-b.x,a.z-b.z,turn));
-    const [ux,uz]=MCM8Camera.rotate(step,0,-turn), [vx,vz]=MCM8Camera.rotate(0,step,-turn);
+    const camera=state.camera;
+    const fallbackBase=ordered[Math.floor(ordered.length/2)]?.y ?? 0;
+    if (state.angled) ordered.sort((a,b)=>camera.depth(a.x-b.x,a.z-b.z));
     const lookup = (x,z) => grid.get(x + ',' + z);
     const ground = (x,z) => lookup(Math.floor(x / step) * step, Math.floor(z / step) * step)?.y;
-    const base = ground(state.x,state.z) ?? ordered[Math.floor(ordered.length / 2)]?.y ?? 0;
+    const base = ground(state.x,state.z) ?? fallbackBase;
     const size = step * state.zoom;
     for (const cell of ordered) {
-        const {x,z,y,rgb} = cell, east = lookup(x+ux,z+uz)?.y ?? y, south = lookup(x+vx,z+vz)?.y ?? y;
+        const {x,z,y,rgb} = cell, east = lookup(x+step,z)?.y ?? y, south = lookup(x,z+step)?.y ?? y;
         const west = lookup(x - step,z)?.y ?? y, north = lookup(x,z - step)?.y ?? y;
         const light = Math.max(.78, Math.min(1.20, 1 + (west - east + north - south) / (22 * step)));
         const old = older?.get(x + ',' + z);
         const highlight = older && !old ? '#65c8ffa8'
             : old && (old.y !== y || old.rgb !== rgb || old.signature !== cell.signature) ? '#ffbe57ba' : null;
         const top = y - base;
-        const [ox,oz]=MCM8Camera.origin(x,z,step,turn);
-        const a = project(ox,oz,top);
+        const a = project(x,z,top);
         if (!state.angled) {
             ctx.fillStyle = shade(rgb,light);
             ctx.fillRect(a[0],a[1],size + .2,size + .2);
@@ -130,22 +127,18 @@ function drawFrame() {
         }
         if (cell.blocks) {
             for (let i = cell.blocks.length - 4; i >= 0; i -= 4) {
-                const by = cell.blocks[i] - base, flags = MCM8Camera.flags(cell.blocks[i+1],turn), color = cell.blocks[i+2];
-                const [px,py] = project(ox,oz,by);
-                if (globalThis.MCM8Textures?.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,.5*size,
-                        .42*size,by === top ? light : 1,draw,turn)) continue;
-                const b=project(ox+ux,oz+uz,by), c=project(ox+ux+vx,oz+uz+vz,by), d=project(ox+vx,oz+vz,by);
-                if (flags & 2) face([b,c,project(ox+ux+vx,oz+uz+vz,by-1),project(ox+ux,oz+uz,by-1)],shade(color,.70));
-                if (flags & 4) face([d,c,project(ox+ux+vx,oz+uz+vz,by-1),project(ox+vx,oz+vz,by-1)],shade(color,.83));
-                if (flags & 1) face([[px,py],b,c,d],shade(color,by === top ? light : 1));
+                const by=cell.blocks[i]-base, flags=cell.blocks[i+1], color=cell.blocks[i+2];
+                const [px,py]=project(x,z,by), lightAt=by===top ? light : 1;
+                if (MCM8Textures.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,camera,lightAt,draw)) continue;
+                const wall=state.zoom*camera.rise;
+                camera.solid(ctx,flags,px,py,size,wall,wall,shade(color,lightAt),shade(color,.70),shade(color,.83));
             }
             continue;
         }
-        const b=project(ox+ux,oz+uz,top), c=project(ox+ux+vx,oz+uz+vz,top), d=project(ox+vx,oz+vz,top);
-        if (east < y) face([b,c,project(ox+ux+vx,oz+uz+vz,east-base),project(ox+ux,oz+uz,east-base)],shade(rgb,.70 * light));
-        if (south < y) face([d,c,project(ox+ux+vx,oz+uz+vz,south-base),project(ox+vx,oz+vz,south-base)],shade(rgb,.83 * light));
-        face([a,b,c,d],shade(rgb,light));
-        if (highlight) face([a,b,c,d],highlight);
+        const rise=state.zoom*camera.rise;
+        const xWall=rise*(y-(camera.dx>0 ? east : west)), zWall=rise*(y-(camera.dz>0 ? south : north));
+        camera.solid(ctx,MCM8Camera.allFaces,...a,size,xWall,zWall,shade(rgb,light),shade(rgb,.70*light),shade(rgb,.83*light));
+        if (highlight) camera.solid(ctx,1,...a,size,0,0,highlight);
     }
     if (older) {
         for (const {x,z,y} of older.values()) {
@@ -196,7 +189,7 @@ function renderMarkers(ground, base) {
         }
         if (icon==='player' && Number.isFinite(item.yaw)) {
             button.classList.add('has-heading');
-            button.style.setProperty('--heading',MCM8Camera.heading(item.yaw,state.angled,state.turn,.5)+'rad');
+            button.style.setProperty('--heading',state.camera.heading(item.yaw,state.angled)+'rad');
         } else button.classList.remove('has-heading');
         button.onclick = handler;
         if (!button.isConnected) {
@@ -221,8 +214,8 @@ function renderMarkers(ground, base) {
 function locationLink(x,z,dimension) {
     const url = new URL(location.href);
     url.search = '';
-    url.hash = new URLSearchParams({dimension,x:Math.floor(x),z:Math.floor(z),
-        zoom:+state.zoom.toFixed(2),rotation:state.turn*90,view:state.angled ? 'angled' : '2d'});
+    url.hash = new URLSearchParams({dimension,x:+x.toFixed(3),z:+z.toFixed(3),
+        zoom:+state.zoom.toFixed(2),rotation:+state.camera.bearing.toFixed(2),pitch:+state.camera.pitch.toFixed(2),view:state.angled ? 'angled' : '2d'});
     return url.href;
 }
 
@@ -601,12 +594,12 @@ $('locate').onsubmit = event => {
     state.following = null;
     move(+$('x').value,+$('z').value);
 };
-function rotateView(delta) {
-    state.turn=(state.turn+delta)&3;
-    draw(); refresh();
+function orient(bearing,pitch) {
+    state.camera=MCM8Camera.pose(state.camera.bearing+bearing,state.camera.pitch+pitch);
+    draw();
 }
-$('turnLeft').onclick=()=>rotateView(-1);
-$('turnRight').onclick=()=>rotateView(1);
+$('turnLeft').onclick=()=>{orient(-90,0);refresh();};
+$('turnRight').onclick=()=>{orient(90,0);refresh();};
 $('flat').onclick = () => view(false);
 $('angled').onclick = () => view(true);
 $('plus').onclick = () => zoom(1.25);
@@ -653,18 +646,20 @@ $('unlock').onsubmit = event => {
     refresh();
 };
 canvas.addEventListener('wheel',event => { event.preventDefault(); zoom(event.deltaY < 0 ? 1.18 : .85); },{passive:false});
-canvas.onpointerdown = event => {
-    canvas.setPointerCapture(event.pointerId);
-    drag = {x:event.clientX,y:event.clientY,cx:state.x,cz:state.z};
-    state.following = null;
-};
-canvas.onpointermove = event => {
-    if (!drag) return;
-    const h = (event.clientX-drag.x)/state.zoom, v = (event.clientY-drag.y)/state.zoom;
-    if (state.angled) {const [dx,dz]=MCM8Camera.rotate(h/2+v,v-h/2,-state.turn);move(drag.cx-dx,drag.cz-dz);}
-    else move(drag.cx-h,drag.cz-v);
-};
-canvas.onpointerup = canvas.onpointercancel = () => { drag = null; refresh(); };
+const pointers=MCM8Camera.gestures(canvas,$('orbit'),{
+    angled:()=>state.angled,orient,finish:()=>{
+        refresh();
+        if (state.dimensions.length) history.replaceState(null,'',locationLink(state.x,state.z,state.dimensions[state.dimension].id));
+    },
+    pan:(a,b,factor)=>{
+        state.following=null;
+        const rect=canvas.getBoundingClientRect();
+        const [ax,az]=unproject(a.x-rect.left,a.y-rect.top);
+        state.zoom=Math.max(.56,Math.min(24,state.zoom*factor));
+        const [bx,bz]=unproject(b.x-rect.left,b.y-rect.top);
+        move(state.x+ax-bx,state.z+az-bz);
+    }
+});
 window.addEventListener('resize',() => { draw(); refresh(); });
 document.addEventListener('visibilitychange',() => {
     state.players = [];
@@ -685,14 +680,14 @@ async function boot() {
     const dimension = Math.max(0,state.dimensions.findIndex(d => d.id === link.get('dimension')));
     const linked = key => link.has(key) && Number.isFinite(+link.get(key)) ? +link.get(key) : undefined;
     if (linked('zoom') !== undefined) state.zoom = Math.max(.56,Math.min(24,linked('zoom')));
-    state.turn = MCM8Camera.readTurn(link.get('rotation'));
+    state.camera = MCM8Camera.pose(link.get('rotation'),link.get('pitch'));
     view(link.get('view') === 'angled');
     choose(dimension,linked('x'),linked('z'));
     metadata();
     updatePlayers();
     setInterval(updatePlayers,1000);
     setInterval(() => {
-        if (!document.hidden && !drag && !playback) { if (!state.history) metadata(); refresh(); }
+        if (!document.hidden && !pointers.size && !playback) { if (!state.history) metadata(); refresh(); }
     },12000);
 }
 

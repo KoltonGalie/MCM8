@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Free camera in 0.3.17
+
+Both Angled viewers orbit continuously around the selected location and tilt from 20° to 75°. Shared links include both angles. An Orbit toggle, alternate drag for panning, two-finger zoom and keyboard camera controls work with the saved terrain endpoints from 0.3.16.
+
 ### Rotatable terrain and cutout plants in 0.3.16
 
 Close-up Angled views draw model planes over exposed terrain, including crossed plants and crops at their saved growth stage. Both viewers support four quarter-turns, location links with rotation, and a projected heading for visible players. History retains terrain and excludes players.
