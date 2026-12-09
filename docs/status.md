@@ -5,6 +5,12 @@
 
 ## MCM8 fork
 
+### Live installs of wrapped mods and startup archives in 0.3.10
+
+MCM8 keeps the declared mod payload and its companion libraries together when a NeoForge distribution wraps them in JarJar metadata. The catalog recognizes a startup-only transformation service already provided by the same verified archive, including a locally renamed copy. A first install or changed bootstrap still needs a normal launch.
+
+In an isolated Minecraft 1.21.1 world on NeoForge 21.1.265, reinstalling the official Essential 1.5.3 distribution after startup left the save open. A separate wrapper mod successfully called its sibling Java library at runtime. Fresh Essential hosting still requires startup. See the experiments in [history.md](history.md).
+
 ### Install decisions and dashboard keybind in 0.3.9
 
 The catalog lists staged files and the action required in the current session. Later keeps the save open. The dashboard offers the deferred action and reassesses it if the session changes. Press H in a world or rebind Open dashboard in Controls.

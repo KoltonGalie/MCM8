@@ -266,7 +266,7 @@ public final class ModuleInjector {
         Map<String, ClassLoader> parentLoaders = UnsafeAccess.get(moduleClassLoader,
                 ModuleClassLoader.class, "parentLoaders");
         List<Source> newSources = new ArrayList<>();
-        Set<String> isolatedPackages = new HashSet<>();
+        Map<String, Source> plannedPackages = new HashMap<>();
         for (Source source : sources) {
             ModuleDescriptor descriptor = source.reference().descriptor();
             Module active = isolated == null
@@ -289,10 +289,16 @@ public final class ModuleInjector {
                     throw new ModuleConflict(incoming.getFileName() + " would replace the already loaded library package "
                             + pkg + " in " + parent.getName());
                 }
-                if (isolated != null) {
-                    if (!isolatedPackages.add(pkg) || packageLookup.containsKey(pkg)) {
-                        throw new ModuleConflict(incoming.getFileName() + " overlaps an isolated library package " + pkg);
-                    }
+                Source previous = plannedPackages.putIfAbsent(pkg, source);
+                ResolvedModule owner = packageLookup.get(pkg);
+                if (isolated != null && (previous != null || owner != null)) {
+                    throw new ModuleConflict(incoming.getFileName() + " overlaps an isolated library package " + pkg);
+                }
+                boolean shadowsActive = source.extra() && owner != null && !owner.name().equals(descriptor.name());
+                boolean sharesNewPackage = previous != null && (source.extra() || previous.extra())
+                        && !previous.jar().getPrimaryPath().equals(incoming);
+                if (shadowsActive || sharesNewPackage) {
+                    throw new ModuleConflict(incoming.getFileName() + " overlaps another module's package " + pkg);
                 }
             }
             newSources.add(source);
@@ -424,7 +430,7 @@ public final class ModuleInjector {
         }
     }
 
-    static Path archivePath(URI location) {
+    public static Path archivePath(URI location) {
         try {
             if ("file".equals(location.getScheme())) return Path.of(location).toAbsolutePath().normalize();
             if ("union".equals(location.getScheme())) {

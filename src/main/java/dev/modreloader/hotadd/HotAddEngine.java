@@ -166,7 +166,12 @@ public final class HotAddEngine {
             bundle = JarInJar.extract(jar);
             WrapperJar.Unwrapped unwrapped = WrapperJar.resolve(jar, bundle);
             if (unwrapped != null) {
+                if (unwrapped.startupReason() != null) {
+                    return new Result(false, jar.getFileName() + " " + unwrapped.startupReason(),
+                            Stage.VALIDATE, FailureKind.UNSUPPORTED_TIER, List.of());
+                }
                 effectiveJar = unwrapped.effective();
+                bundle = unwrapped.companions();
                 ModReloader.LOGGER.info(
                         "[ModReloader] wrapper {}: hot-adding the nested mod {}",
                         jar.getFileName(), unwrapped.nestedPath());
@@ -177,7 +182,7 @@ public final class HotAddEngine {
         }
 
         Run run = new Run(effectiveJar);
-        if (effectiveJar.equals(jar)) run.nested = bundle;
+        run.nested = bundle;
         try {
             Result failure;
             if ((failure = RuntimeLanguageProviders.prepareEmbedded(bundle, run.rollback)) != null) {

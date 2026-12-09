@@ -1,5 +1,6 @@
 package dev.modreloader.hotadd;
 
+import dev.modreloader.catalog.InstallFiles;
 import dev.modreloader.inspect.WrapperJars;
 
 import java.io.IOException;
@@ -18,7 +19,7 @@ public final class WrapperJar {
     }
 
     /** The mod jar a wrapper carries. */
-    public record Unwrapped(Path effective, String nestedPath) {
+    public record Unwrapped(Path effective, String nestedPath, JarInJar.Result companions, String startupReason) {
     }
 
     /**
@@ -28,14 +29,39 @@ public final class WrapperJar {
         return resolve(jar, JarInJar.extract(jar));
     }
 
-    static Unwrapped resolve(Path jar, JarInJar.Result bundle) {
+    static Unwrapped resolve(Path jar, JarInJar.Result bundle) throws IOException {
         WrapperJars.Nested wrapper = WrapperJars.nestedMod(jar);
-        if (wrapper == null) {
-            return null;
+        if (wrapper == null) return null;
+        String primary = JarInJar.checkedPath(wrapper.nestedPath());
+        for (var mod : bundle.nested()) {
+            if (!mod.declaresMod() || !mod.declaredPath().equals(primary)) continue;
+            // extract() already traversed the whole distribution. Keep the primary's children
+            // and its sibling libraries; only the primary itself is passed as the outer mod.
+            var companions = new JarInJar.Result(bundle.nested().stream().filter(entry -> entry != mod).toList(),
+                    bundle.skipped());
+            return new Unwrapped(mod.file(), primary, companions, startupReason(jar, mod, companions));
         }
-        for (JarInJar.Nested nested : bundle.nested()) {
-            if (nested.declaresMod()) {
-                return new Unwrapped(nested.file(), nested.declaredPath());
+        throw new IOException("The declared mod payload could not be resolved: " + wrapper.nestedPath());
+    }
+
+    private static String startupReason(Path archive, JarInJar.Nested primary, JarInJar.Result bundle) throws IOException {
+        var outerServices = InstallFiles.launchEntries(archive);
+        if (!outerServices.isEmpty()) return InstallFiles.startupReason(outerServices);
+        var primaryServices = InstallFiles.launchEntries(primary.file());
+        if (!primaryServices.isEmpty()) return InstallFiles.startupReason(primaryServices);
+        if (!bundle.skipped().isEmpty()) return "has unresolved bundled files: " + String.join(", ", bundle.skipped());
+        for (var entry : bundle.nested()) {
+            if (entry.declaredPath().startsWith(primary.declaredPath() + "!/")) continue;
+            if (entry.declaresMod()) return "needs discovery of multiple sibling mod entry points at startup.";
+            var services = InstallFiles.launchEntries(entry.file());
+            if (!services.isEmpty() && InstallFiles.runtimeLanguageProviders(entry.file(), services).isEmpty()) {
+                return "bundles " + entry.file().getFileName() + " which " + InstallFiles.startupReason(services);
+            }
+            if (!entry.manifestMixins().isEmpty()) return "bundles a sibling library with startup mixins.";
+            try (var zip = new java.util.zip.ZipFile(entry.file().toFile())) {
+                if (zip.getEntry("META-INF/accesstransformer.cfg") != null || zip.getEntry("META-INF/coremods.json") != null) {
+                    return "bundles a sibling library with startup transformations.";
+                }
             }
         }
         return null;

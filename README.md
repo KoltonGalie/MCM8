@@ -59,8 +59,7 @@ JetBrains Runtime 21 with `-XX:+AllowEnhancedClassRedefinition` before
 installing the mod. In Prism, use **Edit instance → Settings → Java**, choose
 the JBR installation, and add the flag to the instance’s Java arguments.
 MCM8 can then reopen a private singleplayer save within the same process.
-The official Essential 1.5.3 distribution still needs a full launch to
-initialize its loader before hosting. [Runtime setup](docs/guides/jbr.md)
+On a fresh install, Essential 1.5.3 for NeoForge initializes its loader the next time Minecraft starts. If that exact loader JAR already ran at startup, installing it again from the catalog keeps the current world open, including when the JAR was renamed locally. MCM8 also loads eligible NeoForge wrapper mods together with their bundled Java libraries. [Runtime setup](docs/guides/jbr.md)
 
 - `/modreloader browse modrinth <search>` or `/modreloader browse curseforge <search>` shows matching projects in chat. Click **Install** to fill in the command, then submit it.
 - `/modreloader install modrinth <slug-or-project-id>` installs a compatible release and its required catalog dependencies. The CurseForge command uses a numeric project ID and an authorized `CURSEFORGE_API_KEY` in Minecraft's environment. Projects whose authors disallow third-party downloads need to be downloaded through CurseForge.

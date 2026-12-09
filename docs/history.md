@@ -2817,3 +2817,10 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 - Added an action review before catalog activation and an apply button for deferred files. Registered the dashboard shortcut under the MCM8 keybind category.
 - Ran `gradlew build prepareClientRun noFocusAgentJar --offline` on JDK 21. All 172 unit tests passed. A muted, isolated NeoForge 21.1.265 client exercised the release JAR from Browse in a running world. Later and Escape preserved the session, H reopened the dashboard and left chat alone, and JEI’s inventory search returned 15 diamond results after the save reopened.
 - Confirmed the full restart button launched a new JVM and reopened the same save with a staged mod loaded.
+
+## 2026-12-09 — MCM8 0.3.10
+
+- Fixed missing companion libraries when live-loading a NeoForge distribution with a JarJar-declared primary mod. Checked startup hooks and package ownership before injection. The catalog now inspects the primary mod's access and world-reload requirements.
+- Tested the packaged JAR in muted Minecraft 1.21.1 / NeoForge 21.1.265 clients on enhanced JBR 21. Ordinary wrapped mod code called a sibling Java library in the original running world. A sibling carrying an unsupported startup service was rejected before its mod became visible. The catalog recognized a renamed, byte-identical Essential 1.5.3 bootstrap that ran at startup. A separate transformation service exercised identity and changed-file checks.
+- Investigated a fresh Essential install separately. Loading its unmodified mod payload with its six runtime libraries reached MixinExtras, which had already selected and initialized a service. A local diagnostic copy redirected that dependency and adapted a development mapping; the resulting client crashed in Essential's first ticks because its dispatcher had never been initialized. The released mod stages the official archive for startup. A friend invite and guest connection were not verified.
+- All 175 automated tests passed. The final JAR also passed Browse regressions for Mouse Tweaks, AppleSkin, JEI with MezzConfig, and the fresh Essential restart choice.

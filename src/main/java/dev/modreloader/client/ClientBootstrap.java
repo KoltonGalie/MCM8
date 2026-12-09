@@ -50,6 +50,7 @@ public final class ClientBootstrap {
         Relauncher.confirmRuntime(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get());
         // Relaunched process: wait for the old JVM before writing the instance dir.
         Relauncher.awaitPreviousProcess();
+        ActiveLaunchArchives.capture();
         PlatformHooks.install(new ClientPlatformHooks());
         CatalogSync.setReceiver(SharedCatalog::receive, SharedCatalog::commit);
         // The integrated server fires RegisterCommandsEvent too, so capture it on

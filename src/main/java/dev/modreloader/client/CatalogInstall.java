@@ -185,6 +185,7 @@ final class CatalogInstall {
                 throw new IOException(download.filename() + " is not a loadable NeoForge mod JAR. " + inspection.error());
             }
             Path onDisk = mods.resolve(download.filename());
+            if (!hasMods && bootstrap && ActiveLaunchArchives.matches(onDisk, services.keySet(), download.staged())) continue;
             if (InstallFiles.matchesExisting(onDisk, download)) {
                 if (languageProvider && RuntimeLanguageProviders.active(onDisk, languageServices)) continue;
                 matchedStaged.add(onDisk);
@@ -211,14 +212,18 @@ final class CatalogInstall {
                     throw new IOException("The batch contains two copies of " + services.get(service) + ".");
                 }
             }
-            boolean stockAccess = StockAccess.canAdapt(download.staged(), inspection);
+            var wrapper = dev.modreloader.inspect.WrapperJars.isWrapper(download.staged())
+                    ? dev.modreloader.hotadd.WrapperJar.resolve(download.staged()) : null;
+            Path payload = wrapper == null ? download.staged() : wrapper.effective();
+            ModInspection payloadInspection = wrapper == null ? inspection : ModInspector.inspect(payload);
+            boolean stockAccess = StockAccess.canAdapt(payload, payloadInspection);
             String startupReason = bootstrap || (!hasMods && !languageProvider)
-                    ? InstallFiles.startupReason(services) : null;
-            candidates.add(new Candidate(download, inspection, startupReason,
-                    !languageProvider && hasMods && (inspection.registry()
-                            || InstallFiles.needsWorldReload(download.staged())), languageProvider,
-                    stockAccess, inspection.accessTransformers() && !stockAccess
-                            ? StockAccess.loadedTarget(download.staged()) : null,
+                    ? InstallFiles.startupReason(services) : wrapper == null ? null : wrapper.startupReason();
+            candidates.add(new Candidate(download, payloadInspection, startupReason,
+                    !languageProvider && hasMods && (payloadInspection.registry()
+                            || InstallFiles.needsWorldReload(payload)), languageProvider,
+                    stockAccess, payloadInspection.accessTransformers() && !stockAccess
+                            ? StockAccess.loadedTarget(payload) : null,
                     hasMods && hasClientAssets(download.staged()), CatalogInventory.sha512(download.staged())));
         }
         for (Candidate candidate : candidates) {
@@ -292,7 +297,7 @@ final class CatalogInstall {
             return;
         }
         if (installed.candidates().isEmpty()) {
-            success.accept(Component.literal("The requested files are already in the mods folder."));
+            success.accept(Component.literal("The requested files are already loaded or were processed at startup. No changes needed."));
             return;
         }
 
