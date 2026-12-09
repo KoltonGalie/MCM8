@@ -58,15 +58,28 @@ function shade(rgb, brightness) {
     return 'rgb(' + channel(16) + ',' + channel(8) + ',' + channel(0) + ')';
 }
 
+// Per column, faces arrive from the highest saved block down. Empty columns are valid.
+function blockColumns(faces) {
+  if (!Array.isArray(faces) || faces.length % 4 || faces.length > 131072) return null;
+  const columns = Array.from({length:256}, () => []);
+  for (let i = 0; i < faces.length; i += 4) {
+    const p = faces[i];
+    if (!Number.isInteger(p) || p < 0 || p > 255) return null;
+    columns[p].push(faces[i+1], faces[i+2], faces[i+3]);
+  }
+  return columns;
+}
+
 function cells(tiles, step) {
     const result = new Map();
     for (const tile of tiles.values()) {
         for (let p = 0; p < 256; p++) {
             const rgb = tile.colors[p];
-            if (rgb === 0) continue;
+            const blocks = state.angled && state.zoom >= 14 && !state.history ? tile.columns?.[p] : null;
+            if (rgb === 0 && !blocks?.length) continue;
             const x = tile.x * 16 * step + (p & 15) * step;
             const z = tile.z * 16 * step + (p >> 4) * step;
-            result.set(x + ',' + z, {x,z,y:tile.heights[p],rgb,signature:tile.signatures?.[p]});
+            result.set(x + ',' + z, {x,z,y:tile.heights[p],rgb,blocks,signature:tile.signatures?.[p]});
         }
     }
     return result;
@@ -108,6 +121,16 @@ function drawFrame() {
             ctx.fillStyle = shade(rgb,light);
             ctx.fillRect(a[0],a[1],size + .2,size + .2);
             if (highlight) { ctx.fillStyle = highlight; ctx.fillRect(a[0],a[1],size + .2,size + .2); }
+            continue;
+        }
+        if (cell.blocks) {
+            for (let i = cell.blocks.length - 3; i >= 0; i -= 3) {
+                const by = cell.blocks[i] - base, flags = cell.blocks[i+1], color = cell.blocks[i+2];
+                const b = project(x+1,z,by), c = project(x+1,z+1,by), d = project(x,z+1,by);
+                if (flags & 2) face([b,c,project(x+1,z+1,by-1),project(x+1,z,by-1)],shade(color,.70));
+                if (flags & 4) face([d,c,project(x+1,z+1,by-1),project(x,z+1,by-1)],shade(color,.83));
+                if (flags & 1) face([project(x,z,by),b,c,d],shade(color,by === top ? light : 1));
+            }
             continue;
         }
         const b = project(x + step,z,top), c = project(x + step,z + step,top), d = project(x,z + step,top);
@@ -243,7 +266,7 @@ async function readTile(path,x,z,signal,archive) {
     const cached = tileCache.get(path);
     if (cached && cached.until > Date.now()) return cached.data;
     const tile = await fetchJson(path,signal,archive);
-    const data = tile ? {...tile,x,z} : null;
+    const data = tile ? {...tile,columns:blockColumns(tile.faces),x,z} : null;
     if (tileCache.size >= 420) tileCache.delete(tileCache.keys().next().value);
     tileCache.set(path,{data,until:Date.now()+(archive ? 12000 : 7000)});
     return data;
@@ -280,7 +303,7 @@ async function load() {
         await Promise.all(tiles.slice(i,i+5).map(async ([x,z]) => {
             const suffix = x+'/'+z;
             const prefix = archive ? 'history/tile/'+dimension+'/'+lod+'/' : null;
-            const path = archive ? prefix+at+'/'+suffix : lod ? 'overview/'+dimension+'/'+lod+'/'+suffix : 'tile/'+dimension+'/'+suffix;
+            const path = archive ? prefix+at+'/'+suffix : lod ? 'overview/'+dimension+'/'+lod+'/'+suffix : (state.angled && state.zoom >= 14 ? 'blocks/' : 'tile/')+dimension+'/'+suffix;
             try {
                 const tile = await readTile(path,x,z,signal,archive);
                 if (tile) fresh.set(suffix,tile);

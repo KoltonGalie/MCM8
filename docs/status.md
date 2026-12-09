@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Close-up Angled geometry in 0.3.13
+
+Live Angled views request exterior block faces from saved chunks at close zoom. The hosted and bundled viewers both rendered a Linux test world's tree trunk, canopy, bridge supports and open span. Removing a deck block at a region boundary refreshed the neighbouring block's exposed side after the next save. Regular tiles and historical comparisons retain the surface format.
+
 ### Operator uploads and close-up map data in 0.3.12
 
 The Installed tab sends a mod JAR to the dedicated server's review inbox over the authenticated Minecraft connection. A real NeoForge client was denied while unprivileged, then used the dashboard button after becoming an operator. A Linux test server rejected a checksum mismatch, staged a multi-part upload, and accepted exactly those bytes through the administrator command. Live map detail tiles now distinguish surface materials from the saved chunk palette, including adjacent leaf and grass columns. The terrain archive retains its existing format.

@@ -30,6 +30,17 @@ final class WorldTiles {
     private final Map<String, Integer> colors;
     private final Map<String, BiomeColors> biomes;
     private final Path cache;
+    private final Set<String> invisible = new HashSet<>();
+    private record ChunkEntry(long stamp, ExposedTerrain.Decoded chunk) {}
+    private record MeshEntry(long[] stamps, byte[] data) {}
+    private final Map<Key, ChunkEntry> blockChunks = boundedMap(36);
+    private final Map<Key, MeshEntry> meshes = boundedMap(48);
+
+    private static <T> Map<Key,T> boundedMap(int limit) {
+        return new LinkedHashMap<>(limit, .75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<Key,T> entry) { return size() > limit; }
+        };
+    }
 
     WorldTiles(MinecraftServer server, Path cache) {
         var dimensions = new LinkedHashMap<String, Source>();
@@ -46,7 +57,10 @@ final class WorldTiles {
         Map<String, Integer> palette = new HashMap<>();
         BuiltInRegistries.BLOCK.entrySet().forEach(entry -> {
             try {
-                int rgb = entry.getValue().defaultBlockState().getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+                var state = entry.getValue().defaultBlockState();
+                if (state.isAir() || (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE
+                        && state.getFluidState().isEmpty())) invisible.add(entry.getKey().location().toString());
+                int rgb = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
                 palette.put(entry.getKey().location().toString(), rgb);
             } catch (RuntimeException ignored) {
             }
@@ -123,6 +137,48 @@ final class WorldTiles {
         return encoded;
     }
 
+    // HTTP worker only. Sample saved chunks on both sides of a seam, including missing neighbours.
+    // Serialize cache misses to bound simultaneous region decoding and mesh allocation.
+    synchronized byte[] blocks(String dimension, int x, int z) throws IOException {
+        Source source = sources.get(dimension);
+        if (source == null || Math.abs((long)x) > 1875000 || Math.abs((long)z) > 1875000) return null;
+        Key key = new Key(dimension, x, z);
+        Path[] regions = new Path[9];
+        long[] stamps = new long[9];
+        Map<Path,Long> checked = new HashMap<>();
+        for (int n = 0; n < 9; n++) {
+            int cx = x + n % 3 - 1, cz = z + n / 3 - 1;
+            Path region = source.regions().resolve("r." + (cx >> 5) + "." + (cz >> 5) + ".mca");
+            Long stamp = checked.get(region);
+            if (stamp == null) {
+                stamp = Files.isRegularFile(region) ? Files.getLastModifiedTime(region).to(java.util.concurrent.TimeUnit.NANOSECONDS) : -1L;
+                checked.put(region, stamp);
+            }
+            stamps[n] = stamp; regions[n] = region;
+        }
+        var old = meshes.get(key);
+        if (old != null && Arrays.equals(stamps, old.stamps())) return old.data();
+        var chunks = new ExposedTerrain.Decoded[9];
+        for (int j = 0; j < 9; j++) {
+            int n = (j + 4) % 9; // An unmapped centre needs no halo reads.
+            int cx = x + n % 3 - 1, cz = z + n / 3 - 1;
+            var neighbor = new Key(dimension, cx, cz);
+            var cached = blockChunks.get(neighbor);
+            if (cached == null || cached.stamp() != stamps[n]) {
+                var tag = stamps[n] == -1 ? null : read(regions[n], cx, cz);
+                cached = new ChunkEntry(stamps[n], ExposedTerrain.decode(tag, source.dimension().minY(),
+                        source.dimension().height(), invisible::contains));
+                blockChunks.put(neighbor, cached);
+            }
+            chunks[n] = cached.chunk();
+            if (n == 4 && chunks[n] == null) return null;
+        }
+        var tile = ExposedTerrain.build(chunks, source.dimension().minY(), this::blockColor);
+        byte[] result = JSON.toJson(tile).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        meshes.put(key, new MeshEntry(stamps, result));
+        return result;
+    }
+
     static char material(String name) {
         if (name.endsWith("_leaves") || name.endsWith(":vine")) return 'l';
         if (name.endsWith("grass_block") || name.endsWith("_grass") || name.endsWith("fern") || name.endsWith(":moss_block")) return 'g';
@@ -141,6 +197,10 @@ final class WorldTiles {
         if (entry >= palette.size()) return 0;
         String name = palette.getCompound(entry).getString("Name");
         if (materials != null) materials[index & 255] = material(name);
+        return blockColor(name, section.getCompound("biomes"), index);
+    }
+
+    private int blockColor(String name, CompoundTag container, int index) {
         int tint = switch (name) {
             case "minecraft:water", "minecraft:bubble_column" -> 1;
             case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:fern",
@@ -150,7 +210,6 @@ final class WorldTiles {
             default -> 0;
         };
         if (tint != 0) {
-            var container = section.getCompound("biomes");
             var names = container.getList("palette", Tag.TAG_STRING);
             if (!names.isEmpty()) {
                 int biomeIndex = (index & 15) / 4 + 4 * (((index >> 4) & 15) / 4) + 16 * ((index >> 8) / 4);
@@ -246,7 +305,7 @@ final class WorldTiles {
         return mapped ? JSON.toJson(new Overview(heights, colors, signatures)).getBytes(java.nio.charset.StandardCharsets.UTF_8) : null;
     }
 
-    private static int packed(long[] data, int bits, int index) {
+    static int packed(long[] data, int bits, int index) {
         int perWord = 64 / bits;
         int word = index / perWord;
         return word >= data.length ? 0 : (int) ((data[word] >>> ((index % perWord) * bits)) & ((1L << bits) - 1));

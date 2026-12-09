@@ -70,6 +70,8 @@ MCM8 preserves backups and the pending journal under `modreloader/pack/` if a la
 
 The 2D and Angled views share world coordinates, dimension, zoom, and layer settings. The Angled projection is inspired by [Diorama](https://github.com/SunkenInTime/diorama). MCM8 renders saved surface heights and block colors, with headless biome tinting for grass, foliage, and water and lower-detail overview tiles at wider zooms. The viewer never generates chunks. Terrain becomes available after Minecraft saves it. The Nether shows its saved top surface, which usually includes the bedrock roof.
 
+MCM8 0.3.13 adds `/map/blocks/{dimension-index}/{chunk-x}/{chunk-z}` for the live Angled view at zoom 14 and closer. The server reads saved block states and checks neighbouring chunks for exposed top and side faces. The mesh covers exterior air and skylit openings, including gaps under trees and bridges. Block shapes use full cubes and map colours, so slabs, stairs and custom models are approximate. A bounded cache holds recently requested chunks and meshes. Edits appear after Minecraft saves the affected region and the viewer refreshes. History continues to show the surface captured at the time.
+
 The existing `/map/dimensions`, `/map/players`, and `/map/tile/{dimension-index}/{chunk-x}/{chunk-z}` GET routes remain available. The new viewer also uses `/map/online`, `/map/landmarks`, `/map/overview/…`, and `/map/history/…`. Proxy the whole `/map/` prefix, including the viewer script. Keep the listener on loopback and forward HTTPS requests, including the Authorization header. Keep proxy caching disabled for these routes.
 
 ### Landmarks and player labels
