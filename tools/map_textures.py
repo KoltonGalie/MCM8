@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from zipfile import ZipFile
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 SIZE, COLUMNS = 16, 64
 DIRECTIONS = {"up": (0,1,0), "down": (0,-1,0), "east": (1,0,0), "west": (-1,0,0),
@@ -40,6 +40,38 @@ def location(identifier, kind, suffix):
 
 
 def build(archives):
+    """Visit loader-declared JarJar dependencies before the containing mod and later pack overrides."""
+    with ExitStack() as stack:
+        ordered = []
+        seen = set()
+        budget = 512 * 1024 * 1024
+
+        def visit(archive, depth):
+            nonlocal budget
+            metadata = "META-INF/jarjar/metadata.json"
+            if depth < 4 and metadata in archive.namelist() and archive.getinfo(metadata).file_size <= 1_000_000:
+                for item in json.loads(archive.read(metadata)).get("jars", []):
+                    path = item.get("path", "")
+                    if not path.startswith("META-INF/jarjar/") or not path.endswith(".jar"):
+                        continue
+                    info = archive.getinfo(path)
+                    fingerprint = (info.CRC, info.file_size, path)
+                    if fingerprint in seen:
+                        continue
+                    if info.file_size > min(128 * 1024 * 1024, budget):
+                        raise ValueError("Nested mod assets exceed the atlas input limit")
+                    seen.add(fingerprint)
+                    budget -= info.file_size
+                    nested = stack.enter_context(ZipFile(io.BytesIO(archive.read(info))))
+                    visit(nested, depth + 1)
+            ordered.append(archive)
+
+        for archive in archives:
+            visit(archive, 0)
+        return bake_assets(ordered)
+
+
+def bake_assets(archives):
     files = {}
     for archive in archives:
         for name in archive.namelist():
@@ -51,7 +83,11 @@ def build(archives):
         archive = files.get(name)
         if not archive or archive.getinfo(name).file_size > 2_000_000:
             return {}
-        return json.loads(archive.read(name))
+        try:
+            parsed = json.loads(archive.read(name))
+            return parsed if isinstance(parsed,dict) else {}
+        except (ValueError, UnicodeError):
+            return {}
 
     @lru_cache(maxsize=8192)
     def model(identifier):
@@ -73,7 +109,11 @@ def build(archives):
         name = location(texture,"textures","png")
         if name not in files or files[name].getinfo(name).file_size > 8_000_000:
             return 0
-        with Image.open(io.BytesIO(files[name].read(name))) as img:
+        try:
+            opened = Image.open(io.BytesIO(files[name].read(name)))
+        except (OSError, Image.DecompressionBombError):
+            return 0
+        with opened as img:
             if max(img.size) > 8192 or img.width * img.height > 8_388_608:
                 return 0
             animation = document(name + ".mcmeta").get("animation")
@@ -146,26 +186,110 @@ def build(archives):
             layouts.append(recipe)
         return recipes[recipe]
 
+    multipart = {}
     blocks={}
     for name in sorted(files):
         match=re.fullmatch(r"assets/([a-z0-9_.-]+)/blockstates/([a-z0-9_./-]+)\.json",name)
         if not match:continue
         block=":".join(match.groups())
-        variants=document(name).get("variants",{})
+        state = document(name)
+        parts = []
+        for part in state.get("multipart", []):
+            apply = part.get("apply", {})
+            if isinstance(apply, list):
+                apply = next(iter(apply), {})
+            if isinstance(apply, dict):
+                result = layout(apply, block)
+                if result is not None:
+                    parts.append([part.get("when", {}), result])
+        if parts:
+            multipart[block] = parts
+        variants=state.get("variants",{})
         selected={}
         for key,entry in variants.items():
             if isinstance(entry,list):entry=entry[0] if entry else {}
             if not isinstance(entry,dict):continue
             result=layout(entry,block)
             if result is not None:selected[key]=result
+        if selected and len(selected) == len(variants):
+            # Modded blockstates often enumerate connection flags that select identical artwork.
+            keys = [dict(p.split("=", 1) for p in key.split(",") if "=" in p) for key in selected]
+            fields = set(keys[0])
+            if all(set(props) == fields for props in keys):
+                active = set(fields)
+                for field in sorted(fields):
+                    candidate = sorted(active - {field})
+                    reduced = {}
+                    for props, recipe in zip(keys, selected.values()):
+                        condition = ",".join(k+"="+props[k] for k in candidate)
+                        if reduced.setdefault(condition, recipe) != recipe:
+                            break
+                    else:
+                        active.remove(field)
+                order = sorted(active)
+                selected = {",".join(k+"="+props[k] for k in order): recipe
+                            for props, recipe in zip(keys,selected.values())}
         if selected:blocks[block]=selected
+    # Xaero sprite definitions are data. Client model/rendering instructions have no server analogue.
+    icons = {}
+    # Standard Minecraft head UVs. Explicit Xaero sprites below take priority.
+    heads = {
+        "zombie":("zombie/zombie",8,8,8,8), "husk":("zombie/husk",8,8,8,8),
+        "creeper":("creeper/creeper",8,8,8,8), "skeleton":("skeleton/skeleton",8,8,8,8),
+        "wither_skeleton":("skeleton/wither_skeleton",8,8,8,8),
+        "pig":("pig/pig",8,8,8,8), "cow":("cow/cow",6,6,8,8), "sheep":("sheep/sheep",8,8,6,6),
+    }
+    for entity,(texture,x,y,w,h) in heads.items():
+        name = "assets/minecraft/textures/entity/"+texture+".png"
+        if name not in files: continue
+        with Image.open(io.BytesIO(files[name].read(name))) as img:
+            scale = img.width / 64
+            rect = tuple(round(i*scale) for i in (x,y,x+w,y+h))
+            icon = img.convert("RGBA").crop(rect).resize((SIZE,SIZE),Image.Resampling.NEAREST)
+            raw = icon.tobytes()
+            if raw not in pixels:
+                if len(sprites)>=8192: raise ValueError("Atlas exceeds 8192 sprites")
+                sprites.append(icon)
+                pixels[raw]=len(sprites)
+            icons["minecraft:"+entity]=pixels[raw]
+    for name in sorted(files):
+        match = re.fullmatch(r"assets/xaerominimap/entity/icon/definition/([a-z0-9_.-]+)/([a-z0-9_./-]+)\.json", name)
+        if not match: continue
+        variants = document(name).get("variants")
+        variant = variants.get("default") if isinstance(variants, dict) else None
+        if not isinstance(variant, str): continue
+        kind, sep, path = variant.partition(":")
+        if kind not in ("normal_sprite", "outlined_sprite") or not sep or ".." in path.split("/"): continue
+        image_name = "assets/xaerominimap/entity/icon/sprite/" + path
+        if image_name not in files or files[image_name].getinfo(image_name).file_size > 2_000_000: continue
+        try:
+            with Image.open(io.BytesIO(files[image_name].read(image_name))) as source:
+                if max(source.size) > 2048: continue
+                icon = source.convert("RGBA")
+        except (OSError, Image.DecompressionBombError):
+            continue
+        if icon.width and icon.height:
+            width = SIZE - 2 if kind == "outlined_sprite" else SIZE
+            icon.thumbnail((width,width),Image.Resampling.NEAREST)
+            square = Image.new("RGBA",(SIZE,SIZE))
+            square.paste(icon,((SIZE-icon.width)//2,(SIZE-icon.height)//2))
+            if kind == "outlined_sprite":
+                outline = Image.new("RGBA", square.size)
+                outline.putalpha(square.getchannel("A").filter(ImageFilter.MaxFilter(3)))
+                square = Image.alpha_composite(outline, square)
+            raw = square.tobytes()
+            if raw not in pixels:
+                if len(sprites)>=8192: raise ValueError("Atlas exceeds 8192 sprites")
+                sprites.append(square)
+                pixels[raw]=len(sprites)
+            icons[":".join(match.groups())]=pixels[raw]
     if not sprites:raise ValueError("No usable block models and textures in the selected archives")
     atlas=Image.new("RGBA",(COLUMNS*SIZE,math.ceil(len(sprites)/COLUMNS)*SIZE))
     for i,image in enumerate(sprites):atlas.paste(image,(i%COLUMNS*SIZE,i//COLUMNS*SIZE))
     output=io.BytesIO();atlas.save(output,format="PNG")
     png=output.getvalue()
     file="texture-atlas-"+hashlib.sha256(png).hexdigest()+".png"
-    return {"version":1,"atlas":file,"blocks":blocks,"layouts":layouts},png
+    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"icons":icons},png
 
 
 def publish(path, contents):
@@ -180,14 +304,17 @@ def publish(path, contents):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives",type=Path,nargs="+",help="Client JAR first, followed by optional mod JARs or resource-pack ZIPs in override order")
+    parser.add_argument("--mods-dir",type=Path,help="Include enabled mod JARs after the client and before pack overrides")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     with ExitStack() as stack:
-        index,png=build([stack.enter_context(ZipFile(path)) for path in args.archives])
+        mods = sorted(args.mods_dir.glob("*.jar")) if args.mods_dir else []
+        archives = [args.archives[0], *mods, *args.archives[1:]]
+        index,png=build([stack.enter_context(ZipFile(path)) for path in archives])
     args.output.mkdir(parents=True,exist_ok=True)
     publish(args.output/index["atlas"],png)
     publish(args.output/"texture-index.json",json.dumps(index,separators=(",",":")).encode())
-    print(f"{len(index['blocks'])} block IDs, {len(index['layouts'])} layouts, {len(png)} atlas bytes")
+    print(f"{len(index['blocks'].keys() | index['multipart'].keys())} block IDs, {len(index['layouts'])} layouts, {len(png)} atlas bytes")
 
 
 if __name__=="__main__":main()

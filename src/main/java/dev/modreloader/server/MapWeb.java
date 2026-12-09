@@ -26,6 +26,8 @@ final class MapWeb implements AutoCloseable {
     private static final Gson JSON = new Gson();
     private static final byte[] EMPTY = new byte[0];
     private final WorldTiles tiles;
+    private final MapLayers layers;
+    private final byte[] layerScript;
     private final String access, historyAccess, password, historyPassword;
     private final boolean positions;
     private final ScheduledThreadPoolExecutor background = new ScheduledThreadPoolExecutor(1,
@@ -42,6 +44,8 @@ final class MapWeb implements AutoCloseable {
 
     MapWeb(MinecraftServer server, Path world, Properties options, String access, String password) throws IOException {
         this.tiles = new WorldTiles(server, world.resolve("cache"));
+        this.layers = new MapLayers(options);
+        layerScript = resource("/mcm8/map-layers.js");
         this.access = access;
         this.password = password;
         page = resource("/mcm8/map.html");
@@ -78,6 +82,7 @@ final class MapWeb implements AutoCloseable {
     }
 
     void tick(MinecraftServer server) {
+        layers.tick(server);
         if (server.getTickCount() % 10 != 0) return;
         var place = landmarks;
         if (place != null) place.spawn(server.overworld().getSharedSpawnPos());
@@ -132,6 +137,10 @@ final class MapWeb implements AutoCloseable {
                 ServerWeb.send(exchange, 200, "text/html; charset=utf-8", page);
                 return;
             }
+            if (path.equals("/map/map-layers.js")) {
+                ServerWeb.send(exchange, 200, "text/javascript; charset=utf-8", layerScript);
+                return;
+            }
             if (path.equals("/map/face-textures.js")) {
                 ServerWeb.send(exchange, 200, "text/javascript; charset=utf-8", textureScript);
                 return;
@@ -155,6 +164,7 @@ final class MapWeb implements AutoCloseable {
             try {
                 data = switch (path) {
                     case "/map/dimensions" -> json(tiles.dimensions());
+                    case "/map/layers" -> json(layers.capabilities());
                     case "/map/online" -> json(Map.of("online", live.online(), "positions", positions));
                     case "/map/players" -> json(visible());
                     case "/map/landmarks" -> json(landmarks == null ? List.of() : landmarks.pins());
@@ -173,6 +183,11 @@ final class MapWeb implements AutoCloseable {
 
     private byte[] route(String path, MapHistory archive) throws IOException {
         String[] parts = path.split("/", -1);
+        if (parts.length == 7 && parts[2].equals("layers")) {
+            var id=net.minecraft.resources.ResourceLocation.parse(dimension(parts[3]));
+            var key=net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,id);
+            return json(layers.request(key,coordinate(parts[4]),coordinate(parts[5]),coordinate(parts[6])));
+        }
         if (parts.length == 6 && parts[2].equals("blocks")) {
             return tiles.blocks(dimension(parts[3]), coordinate(parts[4]), coordinate(parts[5]));
         }

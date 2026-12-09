@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Optional map layers and pack artwork in 0.3.15
+
+Both map views can show public FTB claims, loaded mobs, and Create or Sable moving structures. The atlas builder handles nested mod JARs, multipart blockstates and static Xaero entity sprite definitions. Dedicated staging exercised claim visibility changes, a rotating Create bearing, a Sable structure assembled from Aeronautics blocks, an Ashy Mining Bee from Productive Bees, and an invisible pig. Headless browser checks covered both map viewers in 2D and Angled modes. A separate dedicated Linux run with only MCM8 verified the default-off behavior. The setup guide documents switches, visibility and rendering limits.
+
 ### Close-up block textures in 0.3.14
 
 The hosted and bundled Angled viewers resolve saved state IDs against an administrator-generated texture atlas. On a separate Linux NeoForge server, two log orientations, a tree canopy, a bridge and its open span survived saving and decoding. Both browser renderers matched sampled oak bark, end grain, plank pixels and tinted leaf transparency from the 1.21.1 client assets.

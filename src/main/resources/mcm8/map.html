@@ -56,7 +56,8 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
 }
 </style>
 <script src="face-textures.js" defer></script>
-<script src="viewer.js?v=textures1" defer></script>
+<script src="map-layers.js?v=1" defer></script>
+<script src="viewer.js?v=layers1" defer></script>
 </head>
 <body>
 <header>
@@ -70,7 +71,7 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
 <main>
   <aside>
     <div id="livePanel">
-      <details open><summary>Layers</summary><div class="layers" id="layers"></div></details>
+      <details open><summary>Layers</summary><div class="layers" id="layers"></div><div class="layers" id="live-map-layers" hidden><small></small></div></details>
       <details open><summary>Visible players</summary><p id="playerNotice"></p><ul id="players"></ul></details>
     </div>
     <section id="archive" hidden>

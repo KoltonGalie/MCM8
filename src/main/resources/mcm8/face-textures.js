@@ -30,16 +30,40 @@ globalThis.MCM8Textures = (() => {
     finally { loading = false; }
   }
 
+  const combinations=new Map();
+  function matches(rule, props) {
+    return Object.entries(rule).every(([key,value]) => {
+      if (key==="OR" || key==="AND") return Array.isArray(value) && (key==="OR"
+        ? value.some(r=>matches(r,props)) : value.every(r=>matches(r,props)));
+      const values=String(value), neg=values.startsWith("!");
+      return neg !== (neg ? values.slice(1) : values).split("|").includes(props.get(key));
+    });
+  }
+
   function layoutFor(key) {
     if (states.has(key)) return states.get(key);
     const split = key.indexOf("[");
     const id = split < 0 ? key : key.slice(0,split);
     const variants = catalog.blocks[id];
     let result = -1;
+    const properties = new Set(split < 0 ? [] : key.slice(split+1,-1).split(","));
     if (variants) {
-      const properties = new Set(split < 0 ? [] : key.slice(split+1,-1).split(","));
       for (const [selector,layout] of Object.entries(variants)) {
         if (!selector || selector.split(",").every(p => properties.has(p))) { result = layout; break; }
+      }
+    }
+    const parts = catalog.multipart?.[id];
+    if (parts && result < 0) {
+      const props = new Map([...properties].map(p=>p.split("=")));
+      const ids = [...new Set(parts.filter(([when])=>matches(when,props)).map(([,id])=>id))];
+      if(ids.length===1) result=ids[0];
+      else if(ids.length) {
+        const signature=ids.join(",");
+        if(!combinations.has(signature) && combinations.size<4096) {
+          const layers=[0,1,2].map(dir=>[...new Set(ids.flatMap(i=>catalog.layouts[i]?.[dir] || []))]);
+          combinations.set(signature,catalog.layouts.push(layers)-1);
+        }
+        result=combinations.get(signature) ?? ids[0];
       }
     }
     if (states.size >= 4096) states.clear();
@@ -97,5 +121,21 @@ globalThis.MCM8Textures = (() => {
     g.restore();
     return true;
   }
-  return {paint};
+  function top(g,key,rgb,a,b,d,redraw) {
+    if(!catalog) {if(!loading && Date.now()>=retry) load(redraw); return false;}
+    const id=layoutFor(key), layers=catalog.layouts[id]?.[0];
+    if(!layers?.length) return false;
+    g.save(); g.imageSmoothingEnabled=false;
+    g.transform((b[0]-a[0])/size,(b[1]-a[1])/size,(d[0]-a[0])/size,(d[1]-a[1])/size,...a);
+    g.drawImage(sprite(id,0,layers,rgb,1),0,0);g.restore();return true;
+  }
+  function mob(g,type,x,y,width,redraw) {
+    if(!catalog) {if(!loading && Date.now()>=retry) load(redraw);return false;}
+    const slot=catalog.icons?.[type];
+    if(!Number.isInteger(slot) || slot<=0 || slot>slots) return false;
+    g.imageSmoothingEnabled=false;
+    g.drawImage(sprite("icon"+slot,0,[slot],0xffffff,1),x-width/2,y-width/2,width,width);
+    return true;
+  }
+  return {paint,top,mob};
 })();

@@ -18,6 +18,37 @@ def png(color):
 
 
 class MapTextureTest(unittest.TestCase):
+    def test_nested_mod_multipart_and_xaero_sprite_with_pack_override(self):
+        content = io.BytesIO()
+        with ZipFile(content, "w") as child:
+            child.writestr("assets/ship/blockstates/balloon.json", json.dumps({"multipart": [
+                {"when": {"OR": [{"side": "up"}, {"side": "down"}]}, "apply": {"model": "ship:block/envelope"}}
+            ]}))
+            child.writestr("assets/ship/models/block/envelope.json", '{"textures":{"particle":"ship:block/fabric"}}')
+            child.writestr("assets/ship/textures/block/fabric.png", png("red"))
+            child.writestr("assets/xaerominimap/entity/icon/definition/ship/pilot.json",
+                           '{"variants":{"default":"outlined_sprite:pilot.png"}}')
+            child.writestr("assets/xaerominimap/entity/icon/sprite/pilot.png", png("blue"))
+        with ZipFile(io.BytesIO(), "w") as mod, ZipFile(io.BytesIO(), "w") as pack:
+            path = "META-INF/jarjar/ship.jar"
+            mod.writestr("META-INF/jarjar/metadata.json", json.dumps({"jars":[{"path":path}]}))
+            mod.writestr(path, content.getvalue())
+            pack.writestr("assets/ship/textures/block/fabric.png", png("green"))
+            pack.writestr("assets/xaerominimap/entity/icon/definition/ship/broken.json",
+                          '{"variants":{"default":"normal_sprite:bad.png"}}')
+            pack.writestr("assets/xaerominimap/entity/icon/sprite/bad.png", b"broken")
+            index, image = build([mod, pack])
+        pixels = Image.open(io.BytesIO(image))
+        def pixel(slot, offset):
+            i = slot - 1
+            return pixels.getpixel(((i % 64)*16+offset, (i // 64)*16+offset))
+        rule, layout = index["multipart"]["ship:balloon"][0]
+        self.assertEqual([{"side":"up"}, {"side":"down"}], rule["OR"])
+        self.assertEqual((0,128,0,255), pixel(index["layouts"][layout][0][0], 8))
+        self.assertEqual((0,0,255,255), pixel(index["icons"]["ship:pilot"], 8))
+        self.assertEqual((0,0,0,255), pixel(index["icons"]["ship:pilot"], 0))
+        self.assertNotIn("ship:broken", index["icons"])
+
     def test_inheritance_orientation_tint_and_override(self):
         with ZipFile(io.BytesIO(), "w") as base, ZipFile(io.BytesIO(), "w") as pack:
             def put(path, obj):

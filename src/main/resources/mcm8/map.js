@@ -150,6 +150,9 @@ function drawFrame() {
             face([project(x,z,before),project(x+step,z,before),project(x+step,z+step,before),project(x,z+step,before)],'#aa7dc8ac');
         }
     }
+    globalThis.MCM8Layers?.render(ctx,{dim:state.dimension,history:state.history,zoom:state.zoom,width:w,height:h,
+        corners:[[0,0],[w,0],[w,h],[0,h]].map(([x,y])=>unproject(x,y)),ground,
+        project:(x,z,y)=>project(x,z,(y ?? base)-base),redraw:draw});
     renderMarkers(ground,base);
 }
 
