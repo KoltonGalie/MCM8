@@ -5,6 +5,24 @@
 
 ## MCM8 fork
 
+### Prism setup, embedded language providers and uninstall in 0.3.7
+
+On Windows with Prism 12.0.0, Minecraft 1.21.1 and NeoForge 21.1.268, a
+disposable instance began on Microsoft Java 21. The dashboard offered the
+pinned JetBrains Runtime download. After approval Prism launched the same
+instance on JBR 21.0.11 with enhanced redefinition and retained the player's JVM
+arguments. A test distribution with a separate language provider and consumer
+constructed its mod in an open world. Uninstall saved and closed the game,
+archived the byte-identical outer JAR and reopened the instance without the mod.
+The world save and the enhanced Java selection survived.
+
+On NeoForge 21.1.265 the official Kotlin for Forge 5.13.0 catalog wrapper
+registered its provider and mod container in a running world on both stock and
+enhanced Java 21. MCM8 reads NeoForge service declarations and keeps bundled
+library registration inside the activation rollback. Missing or incompatible
+external providers still need to be installed. Transformation services retain
+their startup requirements. All 172 automated tests passed.
+
 ### Running-world catalog checks 0.3.6
 
 Each Windows run began with an open disposable singleplayer save, Minecraft

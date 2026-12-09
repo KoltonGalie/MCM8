@@ -42,7 +42,7 @@ public final class JbrSetupScreen extends Screen {
     @Override
     protected void init() {
         String target = minecraft == null ? "jbr-21.0.11"
-                : JbrProvisioner.installDir(minecraft.gameDirectory.toPath()).toString();
+                : JbrProvisioner.installDir(runtimeRoot()).toString();
         body = new ScrollableText(MultiLineLabel.create(font, width - 40,
                 Component.translatable("modreloader.jbr_setup.body", target)),
                 width, width / 2, 50, height - 110, 10, true);
@@ -84,6 +84,19 @@ public final class JbrSetupScreen extends Screen {
         start();
     }
 
+    private Path runtimeRoot() {
+        Path game = minecraft.gameDirectory.toPath();
+        return Relauncher.prismRuntimeRoot(game).orElse(game);
+    }
+
+    static Optional<Path> existing(Path game) {
+        Optional<Path> root = Relauncher.prismRuntimeRoot(game);
+        if (root.isEmpty()) return dev.modreloader.inspect.JbrSupport.installation();
+        if (dev.modreloader.inspect.JbrSupport.isJbr()) return Optional.of(Path.of(System.getProperty("java.home")));
+        return Optional.of(JbrProvisioner.installDir(root.get())).filter(home ->
+                Relauncher.isRunnable(home.resolve("bin").resolve(Relauncher.isWindows() ? "java.exe" : "java")));
+    }
+
     private void start() {
         if (running || minecraft == null) {
             return;
@@ -93,7 +106,7 @@ public final class JbrSetupScreen extends Screen {
         // One action, three states: a usable JBR (the running one included) is
         // reused directly, only a missing runtime is downloaded. The player should
         // not have to know where it came from.
-        Optional<Path> existing = dev.modreloader.inspect.JbrSupport.installation();
+        Optional<Path> existing = existing(minecraft.gameDirectory.toPath());
         if (existing.isPresent()) {
             Path java = existing.get().resolve("bin").resolve(
                     Relauncher.isWindows() ? "java.exe" : "java");
@@ -105,7 +118,7 @@ public final class JbrSetupScreen extends Screen {
             }
         }
         status = Component.translatable("modreloader.jbr_setup.downloading").getString();
-        Path gameDir = minecraft.gameDirectory.toPath();
+        Path gameDir = runtimeRoot();
         Thread worker = new Thread(() -> {
             try {
                 Path home = JbrProvisioner.install(gameDir, message -> status = message);
@@ -135,7 +148,7 @@ public final class JbrSetupScreen extends Screen {
         if (minecraft == null) {
             return;
         }
-        Optional<Path> existing = dev.modreloader.inspect.JbrSupport.installation();
+        Optional<Path> existing = existing(minecraft.gameDirectory.toPath());
         if (existing.isPresent()) {
             Path java = existing.get().resolve("bin").resolve(
                     Relauncher.isWindows() ? "java.exe" : "java");
@@ -151,15 +164,12 @@ public final class JbrSetupScreen extends Screen {
     }
 
     private void relaunch(Path java) {
-        MinecraftAccess minecraft = new MinecraftAccess();
-        if (closed || minecraft.get() == null) {
+        var client = minecraft;
+        if (closed || client == null || client.screen != this) {
             running = false;
             return;
         }
-        rememberPending(minecraft.get());
-        Optional<String> failure = Relauncher.saveAndRestart(minecraft.get(),
-                "provisioned JBR", java, Relauncher.jbrFlags(true));
-        failure.ifPresent(message -> {
+        Relauncher.setupRuntime(client, java, () -> rememberPending(client), message -> {
             running = false;
             error = message;
         });
@@ -211,10 +221,4 @@ public final class JbrSetupScreen extends Screen {
         }
     }
 
-    /** Small indirection so the worker callback reads the current instance safely. */
-    private static final class MinecraftAccess {
-        net.minecraft.client.Minecraft get() {
-            return net.minecraft.client.Minecraft.getInstance();
-        }
-    }
 }

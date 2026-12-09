@@ -9,15 +9,17 @@ import java.util.concurrent.TimeUnit;
 public final class PrismRestartWorker {
     private PrismRestartWorker() {}
 
+    static void awaitExit(String pid, Path ready) throws Exception {
+        ProcessHandle parent = ProcessHandle.of(Long.parseLong(pid)).filter(ProcessHandle::isAlive).orElseThrow();
+        Files.writeString(ready, Long.toString(ProcessHandle.current().pid()));
+        parent.onExit().get(120, TimeUnit.SECONDS);
+        Thread.sleep(2_000); // Prism saves instance settings and unlocks the previous session.
+    }
+
     public static void main(String[] args) throws Exception {
-        long pid = Long.parseLong(args[0]);
         Path ready = Path.of(args[1]);
         Path resume = Path.of(args[2]);
-        ProcessHandle parent = ProcessHandle.of(pid).filter(ProcessHandle::isAlive).orElseThrow();
-        Files.writeString(ready, Long.toString(ProcessHandle.current().pid()));
-        parent.onExit().get(60, TimeUnit.SECONDS);
-        // Prism handles game exit asynchronously. Give it time to unlock the instance before the request.
-        Thread.sleep(2_000);
+        awaitExit(args[0], ready);
         Files.writeString(resume, "prism");
         try {
             new ProcessBuilder(Arrays.asList(args).subList(3, args.length)).inheritIO().start();

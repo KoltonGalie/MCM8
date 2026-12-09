@@ -49,14 +49,20 @@ public final class PrismRelaunch {
     }
 
     static Path installWorker(Path directory) throws IOException {
-        String resource = PrismRestartWorker.class.getName().replace('.', '/') + ".class";
+        for (Class<?> type : List.of(PrismRestartWorker.class, PrismRuntimeSwitch.class, PrismJavaSettings.class, UninstallWorker.class)) {
+            copyWorkerClass(directory, type);
+        }
+        return directory;
+    }
+
+    private static void copyWorkerClass(Path directory, Class<?> type) throws IOException {
+        String resource = type.getName().replace('.', '/') + ".class";
         Path target = directory.resolve(resource);
         Files.createDirectories(target.getParent());
         try (var bytes = PrismRestartWorker.class.getResourceAsStream("/" + resource)) {
             if (bytes == null) throw new IOException("Cannot read the Prism restart helper.");
             Files.copy(bytes, target, StandardCopyOption.REPLACE_EXISTING);
         }
-        return directory;
     }
 
     static Path resumeMarker(Path gameDir) {

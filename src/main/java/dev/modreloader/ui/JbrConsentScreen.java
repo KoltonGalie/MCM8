@@ -1,6 +1,5 @@
 package dev.modreloader.ui;
 
-import dev.modreloader.inspect.JbrSupport;
 import dev.modreloader.launch.JbrProvisioner;
 import dev.modreloader.launch.Relauncher;
 import net.minecraft.Util;
@@ -26,6 +25,7 @@ public final class JbrConsentScreen extends Screen {
     private ScrollableText body;
     private String status;
     private boolean downloadable;
+    private boolean reuse;
 
     public JbrConsentScreen(Screen parent) {
         super(Component.translatable("modreloader.jbr_consent.title"));
@@ -35,8 +35,10 @@ public final class JbrConsentScreen extends Screen {
 
     @Override
     protected void init() {
-        Optional<Path> existing = JbrSupport.installation();
-        boolean reuse = existing.isPresent() && runnable(existing.get());
+        Path game = minecraft.gameDirectory.toPath();
+        Optional<Path> prism = Relauncher.prismRuntimeRoot(game);
+        Optional<Path> existing = JbrSetupScreen.existing(game);
+        reuse = existing.isPresent() && runnable(existing.get());
         Optional<JbrProvisioner.Asset> asset = JbrProvisioner.asset();
         downloadable = !reuse && asset.isPresent();
 
@@ -46,13 +48,16 @@ public final class JbrConsentScreen extends Screen {
                     existing.get().toString(), JbrProvisioner.releasePage());
         } else if (asset.isPresent()) {
             String target = minecraft == null ? "jbr-21.0.11"
-                    : JbrProvisioner.installDir(minecraft.gameDirectory.toPath()).toString();
+                    : JbrProvisioner.installDir(prism.orElse(game)).toString();
             text = Component.translatable("modreloader.jbr_consent.body",
                     JbrProvisioner.releasePage(), JbrProvisioner.downloadUrl(asset.get()),
                     asset.get().sha512(), target);
         } else {
             text = Component.translatable("modreloader.jbr_consent.no_asset",
                     JbrProvisioner.releasePage());
+        }
+        if (prism.isPresent() && (reuse || downloadable)) {
+            text = Component.translatable("modreloader.jbr_consent.prism").append("\n\n").append(text);
         }
         body = new ScrollableText(MultiLineLabel.create(font, width - 40, text),
                 width, width / 2, 34, height - 106, 10, true);
@@ -120,7 +125,7 @@ public final class JbrConsentScreen extends Screen {
             guiGraphics.drawCenteredString(font, Component.literal(status),
                     width / 2, height - 100, 0x88FF88);
         }
-        if (!downloadable && !JbrSupport.installation().isPresent()) {
+        if (!downloadable && !reuse) {
             guiGraphics.drawCenteredString(font,
                     Component.translatable("modreloader.jbr_consent.manual_hint"),
                     width / 2, height - 100, 0xFFAA55);

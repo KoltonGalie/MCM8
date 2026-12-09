@@ -161,8 +161,10 @@ public final class HotAddEngine {
         // own; at startup FML's jarjar locator turns the nested jar into the mod.
         // Do the same here so the regular pipeline runs on the nested file.
         Path effectiveJar = jar;
+        JarInJar.Result bundle;
         try {
-            WrapperJar.Unwrapped unwrapped = WrapperJar.resolve(jar);
+            bundle = JarInJar.extract(jar);
+            WrapperJar.Unwrapped unwrapped = WrapperJar.resolve(jar, bundle);
             if (unwrapped != null) {
                 effectiveJar = unwrapped.effective();
                 ModReloader.LOGGER.info(
@@ -170,13 +172,17 @@ public final class HotAddEngine {
                         jar.getFileName(), unwrapped.nestedPath());
             }
         } catch (Throwable t) {
-            ModReloader.LOGGER.warn("[ModReloader] cannot unwrap {}; using the outer jar",
-                    jar.getFileName(), t);
+            return new Result(false, "Cannot inspect bundled mods in " + jar.getFileName() + ": " + t.getMessage(),
+                    Stage.VALIDATE, FailureKind.INVALID_METADATA, List.of());
         }
 
         Run run = new Run(effectiveJar);
+        if (effectiveJar.equals(jar)) run.nested = bundle;
         try {
             Result failure;
+            if ((failure = RuntimeLanguageProviders.prepareEmbedded(bundle, run.rollback)) != null) {
+                return recordFailure(run, failure);
+            }
             if ((failure = readModFile(run)) != null) return recordFailure(run, failure);
             if ((failure = prepareModules(run)) != null) return recordFailure(run, failure);
             if ((failure = applyMixins(run)) != null) return recordFailure(run, failure);
@@ -269,7 +275,7 @@ public final class HotAddEngine {
         // A0 deliberately bypasses ModSorter/ModValidator: the isolated
         // validator would either mis-report already-loaded dependencies or
         // try to register mixin configs after Mixin is closed.
-        modFile.identifyLanguage();
+        RuntimeLanguageProviders.identify(modFile);
         ModFileScanData scanData = modFile.compileContent();
         if (scanData == null) {
             return fail(rollback, Stage.VALIDATE, FailureKind.INVALID_METADATA, "annotation scan returned nothing for " + run.ids);
@@ -306,7 +312,7 @@ public final class HotAddEngine {
         // check: Xaero's Minimap requires XaeroLib, which it bundles itself.
         JarInJar.Result nested;
         try {
-            nested = JarInJar.extract(jar);
+            nested = run.nested != null ? run.nested : JarInJar.extract(jar);
         } catch (Throwable t) {
             ModReloader.LOGGER.error("[ModReloader] cannot read jar-in-jar metadata of {}", jar, t);
             return fail(rollback, Stage.MODULE, FailureKind.JAR_IN_JAR,

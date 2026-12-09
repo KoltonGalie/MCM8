@@ -218,6 +218,8 @@ final class CatalogInstall {
             }
         }
         checkStagedIds(mods, installing.keySet(), launchEntries, loaded, matchedStaged);
+        // Standalone provider archives have no mod ID for the ordinary dependency sort.
+        candidates.sort(java.util.Comparator.comparing(candidate -> !candidate.languageProvider()));
         List<Path> targets = candidates.stream().map(candidate -> mods.resolve(candidate.download().filename())).toList();
         return new Prepared(List.copyOf(candidates), targets, Set.copyOf(matchedStaged));
     }
@@ -514,6 +516,8 @@ final class CatalogInstall {
         success.accept(Component.literal("Installed for next launch. " + reason));
         promptRestart(minecraft, later, success, failure);
     }
+
+    static boolean isBusy() { return BUSY.get() || restarting; }
 
     static boolean hasPendingRestart() {
         return !PENDING_RESTART.isEmpty();

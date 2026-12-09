@@ -25,11 +25,15 @@ public final class WrapperJar {
      * @return {@code null} when {@code jar} is not a wrapper
      */
     public static Unwrapped resolve(Path jar) throws IOException {
+        return resolve(jar, JarInJar.extract(jar));
+    }
+
+    static Unwrapped resolve(Path jar, JarInJar.Result bundle) {
         WrapperJars.Nested wrapper = WrapperJars.nestedMod(jar);
         if (wrapper == null) {
             return null;
         }
-        for (JarInJar.Nested nested : JarInJar.extract(jar).nested()) {
+        for (JarInJar.Nested nested : bundle.nested()) {
             if (nested.declaresMod()) {
                 return new Unwrapped(nested.file(), nested.declaredPath());
             }

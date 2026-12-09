@@ -214,7 +214,7 @@ public final class Relauncher {
         try {
             saveOptions(minecraft);
             return restart(minecraft.getSingleplayerServer(), minecraft.gameDirectory.toPath(),
-                    reason, java, extraJvmArgs, 60, () -> System.exit(0));
+                    reason, java, extraJvmArgs, false, 60, () -> System.exit(0));
         } finally {
             RESTARTING.set(false);
         }
@@ -223,6 +223,31 @@ public final class Relauncher {
     /** Runs launcher discovery, the world-save wait and replacement startup off the client thread. */
     public static void saveAndRestartAsync(Minecraft minecraft, String reason, RestartAction before,
                                            Consumer<String> failure, RestartAction onFailure) {
+        restartAsync(minecraft, reason, before, executable(), List.of(), false, failure, onFailure);
+    }
+
+    public static Optional<Path> prismRuntimeRoot(Path game) {
+        return PrismRelaunch.launcher().flatMap(exe -> PrismRelaunch.instance(game, exe))
+                .map(instance -> instance.dataRoot().resolve("java").resolve("mcm8-b1163.125"));
+    }
+
+    /** Only the local runtime-setup consent dialog may opt into persisting a Java selection. */
+    public static void setupRuntime(Minecraft minecraft, Path java, RestartAction before, Consumer<String> failure) {
+        restartAsync(minecraft, "player-approved enhanced Java setup", before, java, jbrFlags(true), true, failure, () -> {});
+    }
+
+    public static void confirmRuntime(Path game) {
+        if (!JbrSupport.available()) return;
+        try {
+            PrismRuntimeSwitch.acknowledge(game);
+        } catch (IOException | IllegalArgumentException e) {
+            ModReloader.LOGGER.warn("[MCM8] Could not acknowledge enhanced Java startup", e);
+        }
+    }
+
+    private static void restartAsync(Minecraft minecraft, String reason, RestartAction before,
+                                     Path java, List<String> flags, boolean setup, Consumer<String> failure,
+                                     RestartAction onFailure) {
         if (!RESTARTING.compareAndSet(false, true)) {
             failure.accept("A restart is already in progress.");
             return;
@@ -234,7 +259,7 @@ public final class Relauncher {
             String error;
             try {
                 before.run();
-                error = restart(server, gameDir, reason, executable(), List.of(), 120,
+                error = restart(server, gameDir, reason, java, flags, setup, 120,
                         () -> minecraft.execute(minecraft::stop)).orElse(null);
             } catch (IOException | RuntimeException e) {
                 error = e.toString();
@@ -253,6 +278,42 @@ public final class Relauncher {
         });
     }
 
+    public static void uninstallAndQuit(Minecraft mc, String name, String hash, Consumer<String> failure) {
+        if (!RESTARTING.compareAndSet(false, true)) {
+            failure.accept("A restart is already in progress.");
+            return;
+        }
+        saveOptions(mc);
+        Path game = mc.gameDirectory.toPath().toAbsolutePath().normalize();
+        Thread.startVirtualThread(() -> {
+            try {
+                Path work = Files.createDirectories(game.resolve("modreloader/relaunch"));
+                Path ready = Files.createTempFile(work, "uninstall-ready-", ".txt");
+                try {
+                    List<String> args = new ArrayList<>(List.of(executable().toString(), "-cp",
+                            PrismRelaunch.installWorker(work).toString(), UninstallWorker.class.getName(),
+                            Long.toString(ProcessHandle.current().pid()), ready.toString(), name, hash));
+                    PrismRelaunch.launcher().flatMap(exe -> PrismRelaunch.instance(game, exe))
+                            .ifPresent(prism -> args.addAll(prism.command()));
+                    Process helper = new ProcessBuilder(args).directory(game.toFile()).redirectErrorStream(true)
+                            .redirectOutput(work.resolve("uninstall.log").toFile()).start();
+                    if (!awaitMarker(ready, helper, 60)) {
+                        helper.destroy();
+                        throw new IOException("Uninstall could not start. See modreloader/relaunch/uninstall.log.");
+                    }
+                    mc.execute(mc::stop);
+                } finally {
+                    Files.deleteIfExists(ready);
+                }
+            } catch (IOException | RuntimeException e) {
+                mc.execute(() -> {
+                    RESTARTING.set(false);
+                    failure.accept(e.getMessage());
+                });
+            }
+        });
+    }
+
     private static void saveOptions(Minecraft minecraft) {
         try {
             minecraft.options.save();
@@ -262,14 +323,14 @@ public final class Relauncher {
     }
 
     private static Optional<String> restart(IntegratedServer server, Path gameDir, String reason,
-                                            Path java, List<String> extraJvmArgs, int startupTimeout, Runnable exit) {
+                                            Path java, List<String> extraJvmArgs, boolean setup, int startupTimeout, Runnable exit) {
         if (!isRunnable(java)) return Optional.of("java executable not found: " + java);
         Optional<Path> prism = PrismRelaunch.launcher();
         Optional<PrismRelaunch.Instance> instance = prism.flatMap(path -> PrismRelaunch.instance(gameDir, path));
         List<String> arguments = List.of();
         if (prism.isPresent()) {
             if (instance.isEmpty()) return Optional.of("could not identify the Prism instance for an automatic restart");
-            if (!extraJvmArgs.isEmpty() || !java.equals(executable())) {
+            if (!setup && (!extraJvmArgs.isEmpty() || !java.equals(executable()))) {
                 return Optional.of("select the required Java runtime and JVM flags in Prism, then restart from Prism");
             }
         } else {
@@ -300,7 +361,7 @@ public final class Relauncher {
                 return Optional.of("cannot save the world: " + t);
             }
         }
-        if (instance.isPresent()) return restartWithPrism(gameDir, java, instance.get(), exit);
+        if (instance.isPresent()) return restartWithPrism(gameDir, java, instance.get(), setup, exit);
         // 2. Same JVM, same arguments, plus the marker the child waits on.
         long pid = ProcessHandle.current().pid();
         // Before the main class: the JVM stops parsing options there, so these
@@ -361,7 +422,7 @@ public final class Relauncher {
     }
 
     private static Optional<String> restartWithPrism(Path gameDir, Path java, PrismRelaunch.Instance instance,
-                                                     Runnable exit) {
+                                                     boolean setup, Runnable exit) {
         Process worker = null;
         try {
             Path work = gameDir.resolve("modreloader/relaunch").toAbsolutePath().normalize();
@@ -372,14 +433,18 @@ public final class Relauncher {
             Files.deleteIfExists(resume);
             Path javaw = java.resolveSibling("javaw.exe");
             Path executable = isWindows() && isRunnable(javaw) ? javaw : java;
-            List<String> command = new ArrayList<>(List.of(executable.toString(), "-cp",
-                    PrismRelaunch.installWorker(work).toString(), PrismRestartWorker.class.getName(),
+            Path workerJava = executable();
+            if (isWindows() && isRunnable(workerJava.resolveSibling("javaw.exe"))) workerJava = workerJava.resolveSibling("javaw.exe");
+            List<String> command = new ArrayList<>(List.of(workerJava.toString(), "-cp",
+                    PrismRelaunch.installWorker(work).toString(),
+                    setup ? PrismRuntimeSwitch.class.getName() : PrismRestartWorker.class.getName(),
                     Long.toString(ProcessHandle.current().pid()), ready.toString(), resume.toString()));
+            if (setup) command.add(executable.toAbsolutePath().toString());
             command.addAll(instance.command());
             try {
                 worker = new ProcessBuilder(command).directory(gameDir.toFile()).redirectErrorStream(true)
                         .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
-                if (!awaitMarker(ready, worker, 8)) {
+                if (!awaitMarker(ready, worker, setup ? 25 : 8)) {
                     worker.destroy();
                     return Optional.of("the Prism restart helper did not start" + tail(gameDir));
                 }

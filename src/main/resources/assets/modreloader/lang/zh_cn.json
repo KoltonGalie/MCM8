@@ -198,6 +198,7 @@
   "modreloader.jbr_setup.title": "为热加载增强环境做准备",
   "modreloader.jbr_setup.body": "点一次先查看将要下载的 JetBrains 官方地址与 SHA-512；只有你点“允许并继续”后，运行时才会下载（约 95–200 MB）、校验并解压到 %s，然后保存并重启一次。准备好的环境在本次游戏会话内有效。",
   "modreloader.jbr_setup.download": "查看下载信息",
+  "modreloader.jbr_consent.prism": "Prism 将备份并保存此实例的 Java 和增强重定义设置，然后重启游戏。以后的启动也将使用此 Java。要撤销，请在此实例中取消 Java 安装和参数覆盖。",
   "modreloader.jbr_consent.title": "允许下载并安装 JBR？",
   "modreloader.jbr_consent.body": "未检测到可用的 JetBrains Runtime（JBR 21）。继续会执行：\n\n1. 官方发布页（可核验版本）：\n%s\n\n2. 实际下载地址（JetBrains cache-redirector，发布页里的同一构建）：\n%s\n\n3. 校验固定 SHA-512（不匹配会拒绝解压）：\n%s\n\n4. 解压到 %s\n5. 保存世界并重启游戏一次，启用增强重定义参数\n\n请先复制链接到浏览器，确认域名是 github.com/JetBrains 与 cache-redirector.jetbrains.com；不希望联网下载请点取消，改用“手动安装”。",
   "modreloader.jbr_consent.existing": "已检测到可用的 JBR：%s\n\n不会下载；继续会保存世界并重启一次，启用增强重定义参数。\n官方发布页：%s",

@@ -74,7 +74,7 @@ public final class NestedMods {
             if (!file.identifyMods()) {
                 throw new IllegalStateException("cannot identify nested mod in " + nested.declaredPath());
             }
-            file.identifyLanguage();
+            RuntimeLanguageProviders.identify(file);
             var scanData = file.compileContent();
             if (scanData == null) {
                 throw new IllegalStateException("annotation scan returned nothing for "

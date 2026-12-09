@@ -5,6 +5,18 @@ MCM8 can download and activate compatible mods while Minecraft is running. The
 Installed tab can also pause and resume supported client event listeners for the
 current session. The NoRestart hot-add command `/modreloader add` remains available.
 
+Prism players can enable enhanced live installs from **Browse mods → Set up Java → Review download**.
+Review the JetBrains source and SHA-512, then choose **Allow and continue**. MCM8 downloads
+the pinned Java 21 build or reuses its managed installation, saves the running game and asks
+Prism to reopen the instance. Later launches retain the runtime and flag. Standard Java 21
+also supports joining servers, syncing packs, and loading installed mods at startup.
+
+**Installed → Uninstall** shows the filename and affected mod IDs before you confirm.
+Minecraft saves and closes, then MCM8 moves the verified JAR to a backup under
+`modreloader/uninstalled/`. Prism reopens the instance. Back up worlds that use the mod's content
+before playing them without it. To undo the uninstall, close Minecraft and move the JAR back to
+`mods/`. MCM8 checks for required dependencies among loaded mods and protects server-managed JARs.
+
 Dedicated NeoForge servers can publish a versioned client pack and host a
 browser map with 2D and Angled views, landmarks, opt-in player locations, and
 private terrain history. Install MCM8 on each client before

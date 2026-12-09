@@ -49,7 +49,8 @@ public final class JbrProvisioner {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
         boolean arm = arch.contains("aarch64") || arch.contains("arm64");
-        if (os.contains("win")) {
+        if (!arm && !arch.equals("amd64") && !arch.equals("x86_64")) return Optional.empty();
+        if (os.startsWith("windows")) {
             return arm ? Optional.of(windowsArm64()) : Optional.of(windowsX64());
         }
         if (os.contains("mac")) {
@@ -97,6 +98,18 @@ public final class JbrProvisioner {
      * @return the JBR home (contains release and bin/java)
      */
     public static Path install(Path gameDir, Progress progress) throws Exception {
+        Path lockDir = Files.createDirectories(gameDir.resolve("modreloader"));
+        try (var channel = java.nio.channels.FileChannel.open(lockDir.resolve("jbr-install.lock"),
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+             var lock = channel.tryLock()) {
+            if (lock == null) throw new IOException("Another runtime setup is in progress. Retry when it finishes.");
+            return installLocked(gameDir, progress);
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            throw new IOException("Another runtime setup is in progress.", e);
+        }
+    }
+
+    private static Path installLocked(Path gameDir, Progress progress) throws Exception {
         Asset asset = asset().orElseThrow(() ->
                 new IllegalStateException("no pinned JBR build for this platform; "
                         + "put a JBR 21 next to the game directory instead"));
@@ -187,7 +200,7 @@ public final class JbrProvisioner {
 
     private static void download(Asset asset, Path target, Progress progress) throws Exception {
         HttpClient client = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.ALWAYS)
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(java.time.Duration.ofSeconds(20))
                 .build();
         HttpRequest request = HttpRequest.newBuilder(URI.create(downloadUrl(asset)))
@@ -209,8 +222,9 @@ public final class JbrProvisioner {
             int n;
             long lastReport = 0;
             while ((n = in.read(buffer)) > 0) {
-                out.write(buffer, 0, n);
                 read += n;
+                if (read > 512L * 1024 * 1024) throw new IOException("Runtime download exceeds 512 MiB.");
+                out.write(buffer, 0, n);
                 if (read - lastReport > 8L * 1024 * 1024) {
                     lastReport = read;
                     progress.update("正在下载… " + (total > 0

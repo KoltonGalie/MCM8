@@ -3,6 +3,7 @@ package dev.modreloader.hotadd;
 import cpw.mods.jarhandling.JarContents;
 import cpw.mods.jarhandling.SecureJar;
 import dev.modreloader.ModReloader;
+import dev.modreloader.catalog.InstallFiles;
 import dev.modreloader.reflect.UnsafeAccess;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.LanguageProviderLoader;
@@ -10,11 +11,13 @@ import net.neoforged.neoforgespi.language.IModLanguageLoader;
 import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
+import java.io.IOException;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,11 +48,51 @@ public final class RuntimeLanguageProviders {
                 .anyMatch(normalized::equals);
     }
 
-    static synchronized HotAddEngine.Result add(Path archive, Set<String> implementations) {
+    /** Make embedded language services available before NeoForge identifies the language of any consumer. */
+    static HotAddEngine.Result prepareEmbedded(JarInJar.Result bundle, Rollback rollback) throws IOException {
+        var embedded = new java.util.LinkedHashMap<JarInJar.Nested, Set<String>>();
+        boolean hasStartupService = false;
+        for (var entry : bundle.nested()) {
+            var services = InstallFiles.launchEntries(entry.file());
+            var providers = InstallFiles.runtimeLanguageProviders(entry.file(), services);
+            if (!providers.isEmpty()) embedded.put(entry, providers);
+            else if (!services.isEmpty()) hasStartupService = true;
+        }
+        for (var service : embedded.entrySet()) {
+            var entry = service.getKey();
+            if (hasStartupService || !bundle.skipped().isEmpty() || !bundle.libraryMixinConfigs().isEmpty()) {
+                return new HotAddEngine.Result(false, "Embedded language libraries require normal startup.",
+                        HotAddEngine.Stage.MODULE, HotAddEngine.FailureKind.CAPABILITY, rollback.run());
+            }
+            var siblings = bundle.nested().stream().filter(n -> !n.declaresMod() && !n.file().equals(entry.file()))
+                    .map(JarInJar.Nested::jar).toList();
+            var result = add(entry.file(), service.getValue(), siblings, rollback);
+            if (!result.ok()) return result;
+        }
+        return null;
+    }
+
+    static void identify(net.neoforged.fml.loading.moddiscovery.ModFile file) {
+        try {
+            file.identifyLanguage();
+        } catch (net.neoforged.fml.ModLoadingException failure) {
+            String required = file.getModFileInfo().requiredLanguageLoaders().stream()
+                    .map(spec -> spec.languageName() + " " + spec.acceptedVersions())
+                    .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalStateException(file.getFilePath().getFileName() + " requires a compatible language provider ("
+                    + required + "). Install the missing or compatible provider before retrying.", failure);
+        }
+    }
+
+    static HotAddEngine.Result add(Path archive, Set<String> implementations) {
+        return add(archive, implementations, List.of(), new Rollback());
+    }
+
+    private static synchronized HotAddEngine.Result add(Path archive, Set<String> implementations,
+                                                        List<SecureJar> siblings, Rollback rollback) {
         if (active(archive, implementations)) {
             return new HotAddEngine.Result(true, archive.getFileName() + " already provides its language services");
         }
-        Rollback rollback = new Rollback();
         try {
             var loader = FMLLoader.getLanguageLoadingProvider();
             if (loader == null) throw new IllegalStateException("FML language discovery has not initialized");
@@ -66,6 +109,9 @@ public final class RuntimeLanguageProviders {
             }
             var primary = SecureJar.from(JarContents.of(archive));
             var libraries = new ArrayList<>(bundled.libraryJars());
+            for (SecureJar sibling : siblings) {
+                if (libraries.stream().noneMatch(jar -> jar.getPrimaryPath().equals(sibling.getPrimaryPath()))) libraries.add(sibling);
+            }
             libraries.add(primary);
             var snapshot = ModuleInjector.snapshot();
             rollback.add("language provider modules", () -> ModuleInjector.restore(snapshot));
@@ -73,7 +119,7 @@ public final class RuntimeLanguageProviders {
             try {
                 ModuleInjector.addToGameLayer(List.of(), libraries);
             } catch (ModuleInjector.ModuleConflict conflict) {
-                if (bundled.libraryJars().isEmpty()) throw conflict;
+                if (libraries.size() == 1) throw conflict;
                 var isolated = new ModuleInjector.IsolatedLoader(providerLayer);
                 ModuleInjector.addToLayer(List.of(), libraries, isolated);
                 providerLayer = isolated.layer();

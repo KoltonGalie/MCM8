@@ -47,6 +47,7 @@ public final class ClientBootstrap {
         // Tell the old JVM we are alive *before* waiting for it (it waits for this
         // marker; on Windows it cannot read our command line).
         Relauncher.signalStarted();
+        Relauncher.confirmRuntime(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get());
         // Relaunched process: wait for the old JVM before writing the instance dir.
         Relauncher.awaitPreviousProcess();
         PlatformHooks.install(new ClientPlatformHooks());

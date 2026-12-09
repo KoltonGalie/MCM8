@@ -150,6 +150,12 @@ final class CatalogScreen extends Screen {
                             message -> report(message, true))).active = !working;
         }
 
+        if (!dev.modreloader.inspect.JbrSupport.available()) {
+            int rightEdge = CatalogInstall.hasPendingRestart() ? right - 173 : right - 67;
+            action("Set up Java", rightEdge - 72, top + 8, 72, SECONDARY,
+                    () -> minecraft.setScreen(new dev.modreloader.ui.JbrSetupScreen(this, null))).active = !working;
+        }
+
         int tabWidth = (right - left - 22 - 3 * 4) / 4;
         for (Tab option : Tab.values()) {
             action(option.title, left + 11 + option.ordinal() * (tabWidth + 4), top + 34, tabWidth,
@@ -240,15 +246,15 @@ final class CatalogScreen extends Screen {
         } else if (row != null && tab == Tab.INSTALLED) {
             boolean actionable = !working && !LiveSwitch.isRuntime(row.id());
             boolean paused = LiveSwitch.isPaused(row.id());
-            int half = (width - 5) / 2;
-            int actionWidth = layout.wide() ? width : Math.min(138, half);
+            int third = Math.min(105, (width - 8) / 3);
+            int actionWidth = layout.wide() ? width : third;
             action(paused ? "Turn on" : "Turn off", x, y, actionWidth, paused ? PRIMARY : SECONDARY,
                     DashboardIcon.POWER, () -> switchMod(row, paused ? LiveSwitch.Action.ON : LiveSwitch.Action.OFF))
                     .active = actionable;
-            int updateX = layout.wide() ? x : x + actionWidth + 5;
-            int updateY = layout.wide() ? y - 24 : y;
-            action("Check updates", updateX, updateY, actionWidth, SECONDARY,
-                    () -> checkUpdate(row)).active = actionable;
+            action("Check updates", layout.wide() ? x : x + third + 4, layout.wide() ? y - 24 : y,
+                    actionWidth, SECONDARY, () -> checkUpdate(row)).active = actionable;
+            action("Uninstall", layout.wide() ? x : x + 2 * (third + 4), layout.wide() ? y - 48 : y,
+                    actionWidth, SECONDARY, () -> uninstall(row)).active = actionable;
         }
     }
 
@@ -392,6 +398,55 @@ final class CatalogScreen extends Screen {
             Component text = Component.literal(result.message());
             ModActivity.add("Installed", text, !result.ok());
             report(Tab.INSTALLED, text, !result.ok());
+        });
+    }
+
+    private void uninstall(Row row) {
+        if (CatalogInstall.isBusy()) {
+            report(Component.literal("Finish the current installation first."), true);
+            return;
+        }
+        working = true;
+        build();
+        var mc = minecraft;
+        Path game = mc.gameDirectory.toPath().toAbsolutePath().normalize();
+        Thread.startVirtualThread(() -> {
+            try {
+                var plan = ModUninstall.inspect(game, row.id());
+                mc.execute(() -> {
+                    working = false;
+                    if (mc.screen != this) return;
+                    mc.setScreen(new ConfirmScreen(approved -> {
+                        mc.setScreen(this);
+                        if (!approved) return;
+                        working = true;
+                        build();
+                        Thread.startVirtualThread(() -> {
+                            try {
+                                if (!plan.equals(ModUninstall.inspect(game, row.id()))) throw new IOException("The installed mod changed.");
+                                mc.execute(() -> {
+                                    if (CatalogInstall.isBusy()) {
+                                        report(Component.literal("Finish the current installation first."), true);
+                                        return;
+                                    }
+                                    dev.modreloader.launch.Relauncher.uninstallAndQuit(mc, plan.filename(), plan.sha256(),
+                                            error -> report(Component.literal(error), true));
+                                });
+                            } catch (IOException | RuntimeException e) {
+                                mc.execute(() -> report(Component.literal("Cannot uninstall: " + e.getMessage()), true));
+                            }
+                        });
+                    }, Component.literal("Uninstall " + row.name() + "?"),
+                            Component.literal("Minecraft will save and close. MCM8 will move " + plan.filename()
+                                    + " (" + String.join(", ", plan.ids()) + ") to modreloader/uninstalled/. "
+                                    + (dev.modreloader.launch.Relauncher.prismRuntimeRoot(game).isPresent()
+                                            ? "Prism will reopen this instance. " : "Open this instance again from your launcher. ")
+                                    + "Worlds using this mod may lose content if saved without it."),
+                            Component.literal("Save and uninstall"), Component.literal("Cancel")));
+                });
+            } catch (IOException | RuntimeException error) {
+                mc.execute(() -> report(Component.literal("Cannot uninstall: " + error.getMessage()), true));
+            }
         });
     }
 

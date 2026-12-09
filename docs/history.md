@@ -2800,3 +2800,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 
 - Allowed the exact Simple RPC and SDRP config paths on a fresh client and accepted FancyMenu macOS window icons in its asset directory.
 - Increased bounded manifest capacity to 1,024 files and 1 GiB, added per-file progress, and verified staging and rollback from a dedicated Linux server over HTTPS.
+
+## 2026-12-09 — MCM8 0.3.7
+
+- Connected the consent-based JetBrains installer to the main dashboard and Prism's native instance launch. Prism keeps the approved local Java override. A failed replacement restores the previous Java settings when the player has not changed them.
+- Registered embedded NeoForge language services before their consumers. Verified Kotlin for Forge 5.13.0 and an independent test provider with a differently named service.
+- Added a confirmed uninstall that archives the selected physical JAR after shutdown. Verified the archive contents, the saved world and a subsequent launch with the mod absent.
