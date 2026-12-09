@@ -63,7 +63,11 @@ public final class JbrSupport {
     }
 
     static boolean hasEnhancedFlag(List<String> arguments) {
-        return arguments.stream().anyMatch(arg -> arg.contains("AllowEnhancedClassRedefinition"));
+        for (String argument : arguments.reversed()) {
+            if (argument.equals("-XX:+AllowEnhancedClassRedefinition")) return true;
+            if (argument.equals("-XX:-AllowEnhancedClassRedefinition")) return false;
+        }
+        return false;
     }
 
     public static Status status() {
@@ -322,6 +326,9 @@ public final class JbrSupport {
 
     private static boolean isUsable(Path home) {
         try {
+            boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+            Path java = home.resolve("bin").resolve(windows ? "java.exe" : "java");
+            if (!Files.isRegularFile(java) || !Files.isExecutable(java)) return false;
             String release = Files.readString(home.resolve("release"));
             boolean jetbrains = release.contains("JetBrains")
                     || home.toString().toLowerCase(Locale.ROOT).contains("jbr");

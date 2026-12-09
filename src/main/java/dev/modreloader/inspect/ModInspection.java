@@ -1,5 +1,9 @@
 package dev.modreloader.inspect;
 
+import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
+import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
+import org.apache.maven.artifact.versioning.VersionRange;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Predicate;
@@ -45,7 +49,27 @@ public record ModInspection(Path jar, String fileName, List<Mod> mods, Tier tier
     public record Mod(String modId, String name, String version) {
     }
 
-    public record Dependency(String modId, String versionRange, boolean required, boolean satisfied) {
+    public record Dependency(String modId, VersionRange constraint, boolean required, boolean satisfied) {
+        public Dependency(String modId, String declaredRange, boolean required, boolean satisfied) {
+            this(modId, parseRange(declaredRange), required, satisfied);
+        }
+
+        private static VersionRange parseRange(String range) {
+            try {
+                return range.isBlank() ? null : VersionRange.createFromVersionSpec(range);
+            } catch (InvalidVersionSpecificationException invalid) {
+                throw new IllegalArgumentException("Invalid mod dependency range " + range, invalid);
+            }
+        }
+
+        public String versionRange() {
+            return constraint == null ? "" : constraint.toString();
+        }
+
+        public boolean accepts(String version) {
+            return constraint == null || !constraint.hasRestrictions()
+                    || constraint.containsVersion(new DefaultArtifactVersion(version));
+        }
     }
 
     public boolean ok() {

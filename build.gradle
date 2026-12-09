@@ -144,6 +144,10 @@ neoForge {
     runs {
         client {
             client()
+            if (providers.gradleProperty('worldInstallCheck').isPresent()) {
+                gameDirectory = file(providers.gradleProperty('worldInstallDirectory').get())
+                systemProperty 'modreloader.worldInstallCheck', providers.gradleProperty('worldInstallCheck').get()
+            }
             if (autoAddJar) {
                 systemProperty 'modreloader.autoAdd', autoAddJar
             }
@@ -612,6 +616,7 @@ tasks.named('runClient', JavaExec).configure { task ->
         task.logger.lifecycle('{} enables experimental late AT (-Dmodreloader.lateAt=true)', task.name)
     }
     if (noFocusMode) {
+        environment 'ALSOFT_DRIVERS', 'null'
         dependsOn 'noFocusAgentJar'
         def agentJar = layout.buildDirectory.file('noFocus/modreloader-no-focus-agent.jar')
         task.jvmArgs "-javaagent:${agentJar.get().asFile.absolutePath}".toString()

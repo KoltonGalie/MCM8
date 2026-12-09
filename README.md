@@ -43,6 +43,14 @@ chooses live activation, a world reopen, or a restart prompt. Drop a mod JAR
 onto the dashboard to queue it for review, or open
 **Local JARs** for files already on disk. The commands below remain available.
 
+For Create 6.0.10 and Xaero’s World Map 1.47.0, start the instance on
+JetBrains Runtime 21 with `-XX:+AllowEnhancedClassRedefinition` before
+installing the mod. In Prism, use **Edit instance → Settings → Java**, choose
+the JBR installation, and add the flag to the instance’s Java arguments.
+MCM8 can then reopen a private singleplayer save within the same process.
+The official Essential 1.5.3 distribution still needs a full launch to
+initialize its loader before hosting. [Runtime setup](docs/guides/jbr.md)
+
 - `/modreloader browse modrinth <search>` or `/modreloader browse curseforge <search>` shows matching projects in chat. Click **Install** to fill in the command, then submit it.
 - `/modreloader install modrinth <slug-or-project-id>` installs a compatible release and its required catalog dependencies. The CurseForge command uses a numeric project ID and an authorized `CURSEFORGE_API_KEY` in Minecraft's environment. Projects whose authors disallow third-party downloads need to be downloaded through CurseForge.
 - `/modreloader stage <provider> <project>` puts the verified files in `mods/` for the next launch while leaving the current game running.

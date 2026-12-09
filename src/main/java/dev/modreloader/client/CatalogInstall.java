@@ -14,6 +14,7 @@ import dev.modreloader.inspect.ModInspector;
 import dev.modreloader.launch.Relauncher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
@@ -21,9 +22,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
-import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
-import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
-import org.apache.maven.artifact.versioning.VersionRange;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,6 +46,8 @@ final class CatalogInstall {
     private static String restartReason = "";
     private static String restartWorld = "";
     private static LiveBatch liveBatch;
+    private static LiveBatch returningToWorld;
+    private static long startedWorldReturn;
     private static int revision;
     private static final Set<HotAddEngine.FailureKind> RESTART_FAILURES = Set.of(
             HotAddEngine.FailureKind.JBR_REQUIRED, HotAddEngine.FailureKind.MIXIN_RUNTIME,
@@ -318,6 +318,7 @@ final class CatalogInstall {
     }
 
     static String progress() {
+        if (returningToWorld != null) return "Reopening your world…";
         LiveBatch batch = liveBatch;
         if (batch != null) return "Activating " + Math.min(batch.applied() + 1, batch.paths().size())
                 + " / " + batch.paths().size();
@@ -325,6 +326,18 @@ final class CatalogInstall {
     }
 
     static void tick(Minecraft minecraft) {
+        if (returningToWorld != null) {
+            LiveBatch batch = returningToWorld;
+            if (minecraft.player != null && minecraft.level != null && minecraft.getOverlay() == null
+                    && !ClientResourcePacks.reloadInProgress()
+                    && worldName(minecraft.getSingleplayerServer()).equals(batch.reopenWorld())) {
+                finishActivation(batch);
+            } else if (minecraft.screen instanceof DisconnectedScreen
+                    || System.nanoTime() - startedWorldReturn > TimeUnit.MINUTES.toNanos(5)) {
+                worldReturnFailed(batch);
+            }
+            return;
+        }
         if (liveBatch == null || minecraft.getOverlay() != null || ClientResourcePacks.reloadInProgress()) return;
         LiveBatch batch = liveBatch;
         int applied = batch.applied();
@@ -343,11 +356,21 @@ final class CatalogInstall {
         }
         if (applied == batch.paths().size()) {
             liveBatch = null;
-            BUSY.set(false);
-            revision++;
-            batch.success().accept(Component.literal("Installed and activated " + applied
-                    + (applied == 1 ? " JAR." : " JARs.")));
-            reopen(minecraft, batch);
+            if (batch.reopenWorld().isEmpty()) {
+                finishActivation(batch);
+            } else {
+                returningToWorld = batch;
+                startedWorldReturn = System.nanoTime();
+                try {
+                    minecraft.createWorldOpenFlows().openWorld(batch.reopenWorld(), () -> {
+                        minecraft.setScreen(new TitleScreen());
+                        worldReturnFailed(batch);
+                    });
+                } catch (RuntimeException | LinkageError e) {
+                    ModReloader.LOGGER.warn("[MCM8] Could not reopen the current save after activation", e);
+                    worldReturnFailed(batch);
+                }
+            }
             return;
         }
         List<Path> remaining = batch.paths().subList(applied, batch.paths().size());
@@ -407,25 +430,34 @@ final class CatalogInstall {
         }
     }
 
+    private static void finishActivation(LiveBatch batch) {
+        returningToWorld = null;
+        BUSY.set(false);
+        revision++;
+        int count = batch.paths().size();
+        batch.success().accept(Component.literal("Installed and activated " + count + (count == 1 ? " JAR." : " JARs.")));
+    }
+
+    private static void worldReturnFailed(LiveBatch batch) {
+        if (returningToWorld != batch) return;
+        returningToWorld = null;
+        BUSY.set(false);
+        revision++;
+        batch.failure().accept(Component.literal("The JARs loaded, but returning to the previous world was not confirmed."));
+    }
+
     private static void checkDependency(ModInspection.Dependency dependency, Map<String, String> installing,
                                         ModList loaded) throws IOException {
         String id = dependency.modId();
         String selected = installing.get(id);
         if (selected == null && !dependency.satisfied()) throw new IOException("Missing required dependency " + id + ".");
-        if (dependency.versionRange().isBlank()) return;
         if (selected == null) {
             var container = loaded.getModContainerById(id);
             if (container.isEmpty()) return; // FML will validate a dependency bundled inside this JAR.
             selected = container.get().getModInfo().getVersion().toString();
         }
-        try {
-            VersionRange range = VersionRange.createFromVersionSpec(dependency.versionRange());
-            if (range.hasRestrictions() && !range.containsVersion(new DefaultArtifactVersion(selected))) {
-                throw new IOException(id + " " + selected + " does not match " + dependency.versionRange() + ".");
-            }
-        } catch (InvalidVersionSpecificationException e) {
-            throw new IOException("Invalid version requirement for dependency " + id + ".", e);
-        }
+        if (!dependency.accepts(selected))
+            throw new IOException(id + " " + selected + " does not match " + dependency.versionRange() + ".");
     }
 
     private static void checkStagedIds(Path mods, Set<String> installing, Set<String> launchEntries,

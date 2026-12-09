@@ -113,7 +113,7 @@ public final class ModInspector {
                     String id = dependency.getModId();
                     boolean required = dependency.getType() == IModInfo.DependencyType.REQUIRED;
                     boolean satisfied = hotIds.contains(id) || (ModList.get() != null && ModList.get().isLoaded(id));
-                    dependencies.add(new ModInspection.Dependency(id, dependency.getVersionRange().toString(),
+                    dependencies.add(new ModInspection.Dependency(id, dependency.getVersionRange(),
                             required, satisfied));
                 }
             }

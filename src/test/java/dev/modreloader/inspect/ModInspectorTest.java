@@ -26,6 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModInspectorTest {
     @Test
+    void comparesExactMinecraftRequirementsUsingTheParsedNeoForgeRange() throws Exception {
+        var range = org.apache.maven.artifact.versioning.VersionRange.createFromVersionSpec("[1.21.1]");
+        var requirement = new ModInspection.Dependency("minecraft", range, true, true);
+        assertTrue(requirement.accepts("1.21.1"));
+        assertFalse(requirement.accepts("1.21"));
+        assertFalse(requirement.accepts("1.21.2"));
+    }
+    @Test
     void requiredDependencyCanBeProvidedByAnEarlierFileInALiveBatch(@TempDir Path dir) {
         ModInspection inspection = new ModInspection(dir.resolve("child.jar"), "child.jar",
                 List.of(new ModInspection.Mod("child", "Child", "1.0")),

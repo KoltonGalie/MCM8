@@ -5,6 +5,36 @@
 
 ## MCM8 fork
 
+### Running-world catalog checks 0.3.6
+
+Each Windows run began with an open disposable singleplayer save, Minecraft
+1.21.1 and NeoForge 21.1.265. Enhanced JBR 21.0.11 (b1163.125) let the
+catalog install Create 6.0.10 and reopen the save within the same client
+process. A creative motor drove the adjacent shaft at 16 RPM. The same
+procedure opened Xaero’s World Map 1.47.0 through its map key with a live
+terrain processor. Xaero’s Minimap 26.6.0 tracked the overworld.
+Standard Java 21 needed a relaunch for Create and the full-screen map.
+With the packaged MCM8 JAR, the interval from starting the catalog install
+to rejoining the save was about 44 seconds for Create and 11 seconds for
+World Map on the test PC. All 166 automated tests passed.
+
+The official Essential 1.5.3 catalog JAR staged for the next launch. Its
+wrapper declares a ModLauncher transformation service. In an independent
+enhanced-runtime experiment, loading the embedded mod encountered missing
+Kotlin classes and custom injection points. Providing the bundled Kotlin
+libraries in an isolated control exposed Essential's bundled MixinExtras
+bootstrap trying to register after NeoForge had initialized its service.
+These runs did not reach Essential hosting. A second licensed account was
+unavailable for an authenticated friend join.
+
+Run `runClient` with `-PworldInstallCheck=<Modrinth slug>`,
+`-PworldInstallDirectory=<disposable instance directory>` and `-PnoFocus=true`.
+Set `soundCategory_master:0.0` and `soundCategory_music:0.0` in the test
+directory's `options.txt`. Background verification clients use OpenAL's null
+output. For an enhanced run select JBR 21 as the Gradle toolchain and set
+`-PjbrJava=<JBR java executable>`. The harness logs the starting PID, the
+catalog verdict, gameplay outcome, and whether the integrated server reopened.
+
 ### Live activation and session switching 0.3.5
 
 On a disposable Linux dedicated server, Chunky 1.4.23 changed its radius to 37

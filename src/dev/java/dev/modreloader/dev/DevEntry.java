@@ -1,6 +1,7 @@
 package dev.modreloader.dev;
 
 import dev.modreloader.ModReloader;
+import dev.modreloader.client.WorldInstallCheck;
 import dev.modreloader.hotadd.HotAddEngine;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -28,6 +29,8 @@ public final class DevEntry {
             return;
         }
         installed = true;
+        String worldInstall = System.getProperty("modreloader.worldInstallCheck", "");
+        if (!worldInstall.isEmpty()) WorldInstallCheck.start(worldInstall);
         installAutoAdd();
         installChecks();
     }

@@ -44,6 +44,9 @@ class JbrSupportTest {
         assertTrue(JbrSupport.hasEnhancedFlag(
                 List.of("-Xmx2G", "-XX:+AllowEnhancedClassRedefinition")));
         assertFalse(JbrSupport.hasEnhancedFlag(List.of("-Xmx2G")));
+        assertFalse(JbrSupport.hasEnhancedFlag(List.of("-XX:+AllowEnhancedClassRedefinition",
+                "-XX:-AllowEnhancedClassRedefinition")));
+        assertFalse(JbrSupport.hasEnhancedFlag(List.of("-Dexample=-XX:+AllowEnhancedClassRedefinition")));
     }
 
     @Test
@@ -112,6 +115,13 @@ class JbrSupportTest {
     }
 
     @Test
+    void ignoresAnIncompleteRuntimeWithOnlyAReleaseFile() throws Exception {
+        Path partial = Files.createDirectory(root.resolve("jbr-21"));
+        Files.writeString(partial.resolve("release"), "IMPLEMENTOR=\"JetBrains s.r.o.\"\nJAVA_VERSION=\"21.0.11\"\n");
+        assertTrue(JbrSupport.findInstall(List.of(root)).isEmpty());
+    }
+
+    @Test
     void ignoresDirectoriesWithoutAReleaseFile() throws Exception {
         Files.createDirectory(root.resolve("jbr-21.0.11"));
         assertTrue(JbrSupport.findInstall(List.of(root)).isEmpty());
@@ -120,6 +130,8 @@ class JbrSupportTest {
     private static void createJbr(Path home, String version) throws Exception {
         Files.writeString(home.resolve("release"),
                 "IMPLEMENTOR=\"JetBrains s.r.o.\"\nJAVA_VERSION=\"" + version + "\"\n");
-        Files.createDirectories(home.resolve("bin"));
+        var bin = Files.createDirectories(home.resolve("bin"));
+        var java = Files.createFile(bin.resolve(System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java"));
+        java.toFile().setExecutable(true);
     }
 }
