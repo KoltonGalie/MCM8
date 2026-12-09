@@ -18,6 +18,7 @@ import java.util.*;
 final class WorldTiles {
     record Dimension(String id, int minY, int height, int x, int z) {}
     record Tile(int[] heights, int[] colors) {}
+    private record DetailedTile(int[] heights, int[] colors, String materials) {}
     private record Overview(int[] heights, int[] colors, int[] signatures) {}
     record Key(String dimension, int x, int z) {}
     record Region(String dimension, Path path, int x, int z) {}
@@ -73,13 +74,17 @@ final class WorldTiles {
     }
 
     byte[] tile(String dimension, int x, int z) throws IOException {
+        return tile(dimension, x, z, false);
+    }
+
+    byte[] tile(String dimension, int x, int z, boolean detail) throws IOException {
         Source source = sources.get(dimension);
         if (source == null || Math.abs((long) x) > 1875000 || Math.abs((long) z) > 1875000) return null;
         Path region = source.regions().resolve("r." + (x >> 5) + "." + (z >> 5) + ".mca");
         if (!Files.isRegularFile(region)) return null;
         long modified = Files.getLastModifiedTime(region).toMillis();
         String identifier = HexFormat.of().formatHex(dimension.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        Path file = cache.resolve("surface-v3").resolve(identifier).resolve("tile-" + x + "-" + z + ".json");
+        Path file = cache.resolve(detail ? "surface-detail-v1" : "surface-v3").resolve(identifier).resolve("tile-" + x + "-" + z + ".json");
         if (Files.isRegularFile(file) && Files.getLastModifiedTime(file).toMillis() == modified)
             return Files.readAllBytes(file);
         CompoundTag chunk = read(region, x, z);
@@ -98,12 +103,14 @@ final class WorldTiles {
         }
         int[] y = new int[256];
         int[] rgb = new int[256];
+        char[] materials = detail ? new char[256] : null;
+        if (detail) Arrays.fill(materials, '.');
         for (int p = 0; p < y.length; p++) {
             y[p] = source.dimension().minY() + packed(heights, bits, p) - 1;
             var section = sections.get(y[p] >> 4);
-            rgb[p] = section == null ? 0 : color(section, ((y[p] & 15) << 8) | p);
+            rgb[p] = section == null ? 0 : color(section, ((y[p] & 15) << 8) | p, materials);
         }
-        byte[] encoded = JSON.toJson(new Tile(y, rgb)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] encoded = JSON.toJson(detail ? new DetailedTile(y, rgb, new String(materials)) : new Tile(y, rgb)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         Files.createDirectories(file.getParent());
         Path temporary = Files.createTempFile(file.getParent(), ".tile-", ".tmp");
         try {
@@ -116,7 +123,16 @@ final class WorldTiles {
         return encoded;
     }
 
-    private int color(CompoundTag section, int index) {
+    static char material(String name) {
+        if (name.endsWith("_leaves") || name.endsWith(":vine")) return 'l';
+        if (name.endsWith("grass_block") || name.endsWith("_grass") || name.endsWith("fern") || name.endsWith(":moss_block")) return 'g';
+        if (name.endsWith(":water") || name.endsWith(":bubble_column")) return 'w';
+        if (name.endsWith(":sand") || name.endsWith("_sand") || name.endsWith("gravel")) return 's';
+        if (name.endsWith("_log") || name.endsWith("_wood") || name.endsWith("_planks")) return 'b';
+        return '.';
+    }
+
+    private int color(CompoundTag section, int index, char[] materials) {
         var states = section.getCompound("block_states");
         var palette = states.getList("palette", Tag.TAG_COMPOUND);
         if (palette.isEmpty()) return 0;
@@ -124,6 +140,7 @@ final class WorldTiles {
         int entry = palette.size() == 1 ? 0 : packed(states.getLongArray("data"), bits, index);
         if (entry >= palette.size()) return 0;
         String name = palette.getCompound(entry).getString("Name");
+        if (materials != null) materials[index & 255] = material(name);
         int tint = switch (name) {
             case "minecraft:water", "minecraft:bubble_column" -> 1;
             case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:fern",

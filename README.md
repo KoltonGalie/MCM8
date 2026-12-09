@@ -85,6 +85,10 @@ and reopen the local save or **Restart later** to keep playing. Use
 **Restart pending** in the dashboard when ready. Launchers that block relaunch
 require a manual restart. Install refuses to overwrite an existing mod build.
 
+### Send an installed mod to a dedicated server
+
+Connect as an operator with MCM8 0.3.12 or newer on both ends. Open **H → Installed**, select a mod, and click **Send to server**. The server verifies the bytes and stages the JAR in its upload inbox. A level-four administrator can use `/mcm8pack uploads` to review filenames and hashes, then `/mcm8pack accept-upload <sha256>` to add a selected file to the server's mods directory. See the [server guide](docs/guides/dedicated-server.md) for limits and client pack publication.
+
 ### Coordinate an Essential or LAN session
 
 The host and players need the same MCM8 build. Choose **Install for

@@ -257,6 +257,14 @@ class MapHistoryTest {
         assertFalse(reopened.visible(shown));
     }
 
+    @Test void surfaceMaterialsDistinguishLeafBlocksFromGrass() {
+        assertEquals('l',WorldTiles.material("minecraft:oak_leaves"));
+        assertEquals('l',WorldTiles.material("example:cedar_leaves"));
+        assertEquals('g',WorldTiles.material("minecraft:grass_block"));
+        assertEquals('w',WorldTiles.material("minecraft:water"));
+        assertEquals('.',WorldTiles.material("minecraft:green_concrete"));
+    }
+
     private static MapHistory archive(Path path, MutableClock clock, long cap) throws Exception {
         return new MapHistory(path, 30, 90, cap, 1000, clock);
     }

@@ -52,6 +52,12 @@ For a first-join setup, have players install MCM8 0.3.2 or later in a fresh Mine
 
 The standard managed paths include supported files under `config/fancymenu/`, macOS window icons under `config/fancymenu/assets/`, `config/simple-rpc/simple-rpc.toml`, `config/sdrp-common.json5`, `config/discordrpc.json`, and `config/discordrpc.toml`. Include the assets referenced by a FancyMenu layout or options file at the exact paths they expect. Other config paths require a local client allowlist entry in `config/mcm8-sync-allowlist.txt`. Review configurations for secrets before publishing. Configs apply at the next launch. Players must resolve a conflict if a managed file already exists with unrelated contents. Existing unrelated mods and configs are preserved. Use separate launcher instances for separate server-managed packs once a pack owns files in an instance.
 
+## Operator uploads
+
+With MCM8 0.3.12 on both ends, an online dedicated-server operator can open **H → Installed → Send to server**. The server checks its own operator list and the active player connection, verifies the SHA-256 and archive structure, and stores accepted bytes under `modreloader/server-uploads/`. Transfers use the Minecraft connection. No upload port or proxy route is needed. Limits are 128 MiB per JAR, four simultaneous uploads, and 512 MiB or 128 files in the inbox. An interrupted transfer can be retried.
+
+A level-four administrator or the console can list staged files with `/mcm8pack uploads`. Only accept JARs from publishers you trust. A checksum verifies their bytes. `/mcm8pack accept-upload <sha256>` places the selected file in `mods/` without overwriting an existing filename. The approval uses a local hard link, so the inbox and mods directory must share a filesystem that supports hard links. A game restart can still be necessary. Add the approved project and its dependencies to the reviewed manifest separately if joining clients should download them. To discard a staged upload, remove its file from the server upload inbox.
+
 ## Trust and recovery
 
 **Only sync packs from people you trust. Mods execute Java code with Minecraft's permissions. HTTPS identifies the web origin and SHA-256 verifies the advertised bytes. Neither guarantees the safety of the software.** Review the files and any removals in the first-join prompt. Select a one-time approval or explicitly permit future updates from the same HTTPS endpoint. Use `/modreloader pack revoke` while in game to stop automatic updates. Configs can influence the behavior of the mods that read them.

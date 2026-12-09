@@ -52,6 +52,7 @@ public final class ModReloader {
         // Hot-add notices: always tell connected players what changed and what to do.
         modBus.addListener(ModNotice::register);
         modBus.addListener(CatalogSync::register);
+        modBus.addListener(dev.modreloader.catalog.ModUpload::register);
         if (Platform.isClient()) {
             ClientBootstrap.install(modBus);
         } else {

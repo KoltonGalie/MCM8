@@ -2829,3 +2829,9 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 
 - Changed the per-player default on servers that publish locations. Turning visibility off takes effect on the live feed immediately and persists in the world. Migration keeps old explicit opt-ins and leaves previously saved players with an ambiguous legacy choice hidden. Terrain history does not store positions.
 - All 176 unit tests passed. The packaged JAR served the online count, effective sharing flag, visible players, and dimension metadata from an isolated dedicated Linux NeoForge 21.1.265 server.
+
+## 2026-12-09 — MCM8 0.3.12
+
+- Added the **Send to server** action for installed mods and a bounded operator upload inbox. Level-four approval promotes a reviewed JAR to the instance.
+- Added material classifications to live full-detail tiles. Saved leaf and grass columns were checked in a dedicated NeoForge 21.1.265 world. Normal terrain recording still uses the original tile encoding.
+- Tested with a muted 1.21.1 NeoForge client and a separate Linux server. Confirmed regular-player rejection, bad checksum rejection, a multi-block operator upload via the Installed tab, and separate approval with byte-for-byte verification.

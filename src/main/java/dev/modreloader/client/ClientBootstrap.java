@@ -52,6 +52,7 @@ public final class ClientBootstrap {
         Relauncher.awaitPreviousProcess();
         ActiveLaunchArchives.capture();
         PlatformHooks.install(new ClientPlatformHooks());
+        dev.modreloader.catalog.ModUpload.setReceiver(ClientUploads::receive);
         CatalogSync.setReceiver(SharedCatalog::receive, SharedCatalog::commit);
         // The integrated server fires RegisterCommandsEvent too, so capture it on
         // a client as well; otherwise a hot-added mod's commands never exist in
@@ -67,6 +68,7 @@ public final class ClientBootstrap {
         PackJoin.tick(Minecraft.getInstance());
         CatalogResume.tick(Minecraft.getInstance());
         CatalogInstall.tick(Minecraft.getInstance());
+        ClientUploads.tick(Minecraft.getInstance());
         SharedCatalog.tick(Minecraft.getInstance());
         // Opt-in ModernUI adapter: cheap early-return when absent; repairs the live
         // Font field if a reload or font swap dropped it.

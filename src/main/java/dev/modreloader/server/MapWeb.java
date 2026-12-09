@@ -154,7 +154,7 @@ final class MapWeb implements AutoCloseable {
     private byte[] route(String path, MapHistory archive) throws IOException {
         String[] parts = path.split("/", -1);
         if (parts.length == 6 && parts[2].equals("tile")) {
-            return tiles.tile(dimension(parts[3]), coordinate(parts[4]), coordinate(parts[5]));
+            return tiles.tile(dimension(parts[3]), coordinate(parts[4]), coordinate(parts[5]), true);
         }
         if (parts.length == 7 && parts[2].equals("overview")) {
             return overview(dimension(parts[3]), coordinate(parts[5]), coordinate(parts[6]), lod(parts[4]));

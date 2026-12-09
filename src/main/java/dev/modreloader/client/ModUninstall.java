@@ -29,10 +29,10 @@ final class ModUninstall {
         return file.getFilePath().toAbsolutePath().normalize();
     }
 
-    static Plan inspect(Path game, String id) throws IOException {
+    static Path installedSource(Path game, String id) throws IOException {
         var loaded = ModList.get();
         var info = loaded.getModFileById(id);
-        if (info == null || LiveSwitch.isRuntime(id)) throw new IOException("This runtime component cannot be removed.");
+        if (info == null || LiveSwitch.isRuntime(id)) throw new IOException("Choose a mod installed in the instance mods folder.");
         Path mods = game.resolve("mods").toRealPath();
         Path source = owner(info.getFile());
         Path extracted = source;
@@ -51,6 +51,15 @@ final class ModUninstall {
             if (found == null) throw new IOException("This mod belongs to another component or is outside mods/.");
             source = found;
         }
+        if (!Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("No regular installed mod JAR was found.");
+        return source;
+    }
+
+    static Plan inspect(Path game, String id) throws IOException {
+        var loaded = ModList.get();
+        Path source = installedSource(game,id);
+        Path extracted = owner(loaded.getModFileById(id).getFile());
         String name = source.getFileName().toString();
         var transaction = new PackTransaction(game);
         if (Files.exists(game.resolve("modreloader/pack/pending.json"))) throw new IOException("Finish the pending pack update first.");

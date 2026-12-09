@@ -262,15 +262,24 @@ final class CatalogScreen extends Screen {
         } else if (row != null && tab == Tab.INSTALLED) {
             boolean actionable = !working && !LiveSwitch.isRuntime(row.id());
             boolean paused = LiveSwitch.isPaused(row.id());
-            int third = Math.min(105, (width - 8) / 3);
-            int actionWidth = layout.wide() ? width : third;
+            boolean upload = ClientUploads.available(minecraft);
+            int slots = upload ? 4 : 3;
+            int column = Math.min(105,(width - 4 * (slots - 1)) / slots);
+            int actionWidth = layout.wide() ? width : column;
             action(paused ? "Turn on" : "Turn off", x, y, actionWidth, paused ? PRIMARY : SECONDARY,
                     DashboardIcon.POWER, () -> switchMod(row, paused ? LiveSwitch.Action.ON : LiveSwitch.Action.OFF))
                     .active = actionable;
-            action("Check updates", layout.wide() ? x : x + third + 4, layout.wide() ? y - 24 : y,
-                    actionWidth, SECONDARY, () -> checkUpdate(row)).active = actionable;
-            action("Uninstall", layout.wide() ? x : x + 2 * (third + 4), layout.wide() ? y - 48 : y,
+            action(upload && !layout.wide() ? "Updates" : "Check updates", layout.wide() ? x : x + column + 4,
+                    layout.wide() ? y - 24 : y, actionWidth, SECONDARY, () -> checkUpdate(row)).active = actionable;
+            action("Uninstall", layout.wide() ? x : x + 2 * (column + 4), layout.wide() ? y - 48 : y,
                     actionWidth, SECONDARY, () -> uninstall(row)).active = actionable;
+            if (upload) action("Send to server",layout.wide() ? x : x + 3*(column+4),layout.wide() ? y-72 : y,
+                    actionWidth, SECONDARY, () -> {
+                        working = true;
+                        build();
+                        ClientUploads.send(minecraft,row.id(),text -> setMessage(Tab.INSTALLED,text,false),
+                                (text,failed) -> report(Tab.INSTALLED,Component.literal(text),failed));
+                    }).active = actionable;
         }
     }
 
