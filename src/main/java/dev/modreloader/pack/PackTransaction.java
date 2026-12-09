@@ -57,6 +57,19 @@ public final class PackTransaction {
         return state.server().equals(server) && state.revision().equals(pack.revision()) && state.optional() == includeOptional;
     }
 
+    public static boolean requiresRelaunch(State state, PackManifest pack, boolean optional,
+                                           List<PackManifest.Entry> changed) {
+        if (!changed.isEmpty()) return true;
+        if (state.files().isEmpty()) return false;
+        Set<Owned> selected = new HashSet<>();
+        for (var entry : pack.files()) {
+            if (optional || !entry.optional()) selected.add(new Owned(entry.id(), entry.target(), entry.sha256()));
+        }
+        // Missing old entries represent removals or replacements even if no download is due.
+        if (!selected.containsAll(state.files())) return true;
+        return !state.revision().equals(pack.revision()) && selected.size() != state.files().size();
+    }
+
     public void apply(String server, PackManifest manifest, URI source, boolean trust, boolean optional,
                       Consumer<PackManifest.Entry> check, Consumer<String> progress) throws IOException {
         State previous = state();

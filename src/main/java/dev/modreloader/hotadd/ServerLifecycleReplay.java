@@ -9,6 +9,7 @@ import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.EventListener;
 import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -16,7 +17,6 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import java.lang.invoke.MethodType;
 import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -35,8 +35,7 @@ import java.util.Set;
  * the event at the very end of a successful add (after registry/datapack stages)
  * initialises the mod's server side the same way startup would.
  *
- * <p>Deliberately narrow: only {@link ServerStartingEvent} and
- * {@link ServerStartedEvent}, and only when a server is running. Listeners are
+ * <p>Replays the three startup phases only when a server is running. Listeners are
  * matched through the bus's own {@code ListenerList} for the event class (and its
  * supertypes), so a listener subscribed to a superclass still receives it.
  */
@@ -63,23 +62,15 @@ public final class ServerLifecycleReplay {
                     "[ModReloader] no running server; server lifecycle replay skipped");
             return;
         }
-        List<EventListener> added = EventBusSnapshot.addedSince(snapshot);
-        if (added.isEmpty()) {
-            ModReloader.LOGGER.info(
-                    "[ModReloader] no new game-bus listeners; server lifecycle replay skipped");
-            return;
-        }
-        ModReloader.LOGGER.info(
-                "[ModReloader] replaying server lifecycle for {} new game-bus listener(s)", added.size());
-        Set<EventListener> newListeners = Collections.newSetFromMap(new IdentityHashMap<>());
-        newListeners.addAll(added);
         var activeServer = server;
         ServerThreadHop.call("server lifecycle replay", () -> {
             if (!(NeoForge.EVENT_BUS instanceof EventBus bus)) {
                 throw new IllegalStateException("NeoForge's game bus cannot be used for lifecycle replay");
             }
-            replayOne(bus, new ServerStartingEvent(activeServer), newListeners);
-            replayOne(bus, new ServerStartedEvent(activeServer), newListeners);
+            // Earlier phases may register handlers for the following phase.
+            replayAdded(bus, new ServerAboutToStartEvent(activeServer), snapshot);
+            replayAdded(bus, new ServerStartingEvent(activeServer), snapshot);
+            replayAdded(bus, new ServerStartedEvent(activeServer), snapshot);
             return null;
         });
     }
@@ -93,6 +84,12 @@ public final class ServerLifecycleReplay {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    public static int replayAdded(EventBus bus, Event event, EventBusSnapshot.Snapshot snapshot) throws Throwable {
+        Set<EventListener> added = Collections.newSetFromMap(new IdentityHashMap<>());
+        added.addAll(EventBusSnapshot.addedSince(snapshot));
+        return added.isEmpty() ? 0 : replayOne(bus, event, added);
     }
 
     static int replayOne(EventBus bus, Event event, Set<EventListener> newListeners) throws Throwable {

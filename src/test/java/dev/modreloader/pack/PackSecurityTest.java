@@ -14,6 +14,18 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PackSecurityTest {
+    @Test
+    void distinguishesRevisionOnlyUpdatesFromFileChanges() {
+        var entry = new PackManifest.Entry("sample", "required", "mods/sample.jar", "https://example.org/sample.jar",
+                "1".repeat(64), 100, "1.0");
+        var owned = new PackTransaction.Owned(entry.id(), entry.target(), entry.sha256());
+        var before = new PackTransaction.State("fixture", "a", List.of(owned), false, false);
+        var bumped = new PackManifest(1, "b", List.of(entry));
+        assertFalse(PackTransaction.requiresRelaunch(before, bumped, false, List.of()));
+        assertTrue(PackTransaction.requiresRelaunch(before, bumped, false, List.of(entry)));
+        assertTrue(PackTransaction.requiresRelaunch(before, new PackManifest(1, "a", List.of()), false, List.of()));
+    }
+
     private static final Gson JSON = new Gson();
     private static final URI ORIGIN = URI.create("https://minecraft.example/pack.json");
 

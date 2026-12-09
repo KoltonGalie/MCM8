@@ -2,6 +2,9 @@ package dev.modreloader.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import dev.modreloader.ModReloader;
+import dev.modreloader.hotadd.EventBusSnapshot;
+import dev.modreloader.hotadd.ServerLifecycleReplay;
+import net.neoforged.bus.EventBus;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -16,10 +19,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  * created, long before a mod is hot-added, so a freshly added mod's listener
  * never runs and its commands never exist. Re-firing it makes them appear.
  *
- * <p>Caveat: the event is a global bus event, so **every** already-loaded mod's
- * listener runs again. Brigadier merges duplicate nodes, so re-registration is
- * normally idempotent, but a mod with side effects in its command listener would
- * see them twice.
+ * <p>Replay targets the listeners registered during the current add.
  */
 public final class ServerCommands {
     private static CommandDispatcher<CommandSourceStack> dispatcher;
@@ -44,14 +44,17 @@ public final class ServerCommands {
     }
 
     /** Re-fires the event so hot-added mods can register their commands. */
-    public static void replay() {
+    public static void replay(EventBusSnapshot.Snapshot snapshot) throws Throwable {
         if (!available()) {
             ModReloader.LOGGER.warn(
                     "[ModReloader] no command dispatcher captured; hot-added mods cannot add commands");
             return;
         }
         int before = dispatcher.getRoot().getChildren().size();
-        NeoForge.EVENT_BUS.post(new RegisterCommandsEvent(dispatcher, selection, context));
+        if (!(NeoForge.EVENT_BUS instanceof EventBus bus)) {
+            throw new IllegalStateException("Cannot replay command registration on this event bus");
+        }
+        ServerLifecycleReplay.replayAdded(bus, new RegisterCommandsEvent(dispatcher, selection, context), snapshot);
         int after = dispatcher.getRoot().getChildren().size();
         ModReloader.LOGGER.info(
                 "[ModReloader] replayed RegisterCommandsEvent; root commands {} -> {}",

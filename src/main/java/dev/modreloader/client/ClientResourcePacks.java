@@ -168,6 +168,11 @@ public final class ClientResourcePacks {
     }
 
     private static Screen hiddenBlank;
+    private static int reloadFailures;
+
+    static int reloadFailures() {
+        return reloadFailures;
+    }
 
     /** Marks that another reload is needed once the running one finishes. */
     public static void requestReload(Minecraft mc, String label) {
@@ -203,6 +208,7 @@ public final class ClientResourcePacks {
         mc.reloadResourcePacks().whenComplete((ignored, error) ->
                 Platform.runOnMainThread(() -> {
                     if (error != null) {
+                        reloadFailures++;
                         ModReloader.LOGGER.warn("[ModReloader] resource reload failed", error);
                     }
                     reloading = false;

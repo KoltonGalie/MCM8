@@ -29,6 +29,7 @@ class ReplayCatalogTest {
     @Test
     void auditCoverageIncludesEveryLateReplay() {
         for (String event : List.of(
+                ReplayCatalog.FML_SERVER_SETUP,
                 ReplayCatalog.REGISTER_LAYER_DEFINITIONS,
                 ReplayCatalog.REGISTER_PARTICLE_PROVIDERS,
                 ReplayCatalog.REGISTER_RECIPE_BOOK_CATEGORIES,
@@ -46,6 +47,6 @@ class ReplayCatalogTest {
     void catalogSizeIsPinned() {
         // A new replay must make this fail once, on purpose, together with the
         // audit docs and the client registration test that exercises it.
-        assertEquals(23, ReplayCatalog.entries().size());
+        assertEquals(24, ReplayCatalog.entries().size());
     }
 }

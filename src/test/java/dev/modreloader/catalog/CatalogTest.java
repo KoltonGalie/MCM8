@@ -48,6 +48,9 @@ class CatalogTest {
         assertEquals("original", Files.readString(mods.resolve("Existing.jar")));
         assertEquals(List.of(mods.resolve("new.jar")), InstallFiles.publish(mods, List.of(newFile)));
         assertEquals("verified", Files.readString(mods.resolve("new.jar")));
+        assertTrue(InstallFiles.matchesExisting(mods.resolve("new.jar"), newFile));
+        Files.writeString(mods.resolve("new.jar"), "modified");
+        assertFalse(InstallFiles.matchesExisting(mods.resolve("new.jar"), newFile));
         assertFalse(InstallFiles.isJarName("../escape.jar"));
         assertFalse(InstallFiles.isJarName("nested\\escape.jar"));
     }

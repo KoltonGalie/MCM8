@@ -1,9 +1,24 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-07
+> 最后更新：2026-12-09
 
 ## MCM8 fork
+
+### Live activation and session switching 0.3.5
+
+On a disposable Linux dedicated server, Chunky 1.4.23 changed its radius to 37
+and spark 1.10.124 returned TPS after installation into the running world. A
+two-mod fixture exercised queued setup work across containers and a client-only
+dependency on the server. An isolated Windows client staged the official AppleSkin
+3.0.9 JAR, activated it from Browse, and completed its resource reload. The
+Installed tab stopped and resumed a fixture's measured client-tick callbacks.
+Bad Wither No Cookie Reloaded 3.20.3 also activated in that client environment.
+Sending a wither-death sound event through NeoForge confirmed that the real
+filter muted the sound, allowed it through when switched off, and muted it
+again when switched on. All 164 automated tests passed.
+These tests cover live addition and session switching. First-time Essential
+hosting and enabling every mod feature in an already-open world remain unverified.
 
 ### First-join recovery 0.3.3
 

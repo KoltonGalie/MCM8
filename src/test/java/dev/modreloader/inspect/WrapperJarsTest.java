@@ -45,6 +45,27 @@ class WrapperJarsTest {
     }
 
     @Test
+    void readsNestedDependencyRangesAndBooleanMetadata() throws IOException {
+        String metadata = "clientSideOnly=true\n" + modsToml("example", "1.0") + """
+                [[dependencies.example]]
+                modId='example'
+                versionRange='[1.0,2.0)'
+                side='BOTH'
+                """;
+        Path wrapper = zip(dir.resolve("nested.jar"), zip -> {
+            entry(zip, WrapperJars.METADATA, "{\"jars\":[{\"path\":\"inner.jar\"}]}");
+            entry(zip, "inner.jar", zipBytes(inner -> entry(inner, "META-INF/neoforge.mods.toml", metadata)));
+        });
+        var inspection = ModInspector.inspectWrapper(wrapper);
+        assertNotNull(inspection);
+        assertTrue(inspection.ok(), inspection.error());
+        assertTrue(inspection.clientSideOnly());
+        var dependency = inspection.dependencies().getFirst();
+        assertTrue(dependency.required());
+        assertEquals("[1.0,2.0)", dependency.versionRange());
+    }
+
+    @Test
     void aJarWithItsOwnModsIsNotAWrapper() throws IOException {
         Path jar = zip(dir.resolve("mod.jar"), zip -> {
             entry(zip, "META-INF/neoforge.mods.toml", modsToml("jei", "19.71.0"));

@@ -31,8 +31,8 @@ public interface PlatformHooks {
     /** Client: the current key-mapping count. Server: {@code -1}. */
     int keyMappingCount();
 
-    /** Client: replays {@code FMLClientSetupEvent} + {@code RegisterKeyMappingsEvent}. Server: no-op. */
-    void acceptClientLifecycle(ModContainer container) throws Throwable;
+    /** Deliver the physical side's setup phase to the whole batch before running its queued work. */
+    void acceptSidedLifecycle(List<ModContainer> containers) throws Throwable;
 
     /**
      * Client: startup-only registrations that must exist before the resource
@@ -60,7 +60,7 @@ public interface PlatformHooks {
      * Re-fires {@code RegisterCommandsEvent} so a hot-added mod's commands exist.
      * Both sides have a server: the dedicated one, or the integrated one.
      */
-    void replayCommands();
+    void replayCommands(EventBusSnapshot.Snapshot snapshot) throws Throwable;
 
     /** Connections only this side knows about: on a client, the link to the server. */
     List<Connection> extraConnections();

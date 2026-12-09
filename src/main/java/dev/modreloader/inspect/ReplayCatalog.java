@@ -22,6 +22,7 @@ public final class ReplayCatalog {
     public static final String FML_CONSTRUCT = "net.neoforged.fml.event.lifecycle.FMLConstructModEvent";
     public static final String FML_COMMON_SETUP = "net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent";
     public static final String FML_CLIENT_SETUP = "net.neoforged.fml.event.lifecycle.FMLClientSetupEvent";
+    public static final String FML_SERVER_SETUP = "net.neoforged.fml.event.lifecycle.FMLDedicatedServerSetupEvent";
     public static final String FML_LOAD_COMPLETE = "net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent";
 
     // client/ClientPlatformHooks
@@ -73,6 +74,7 @@ public final class ReplayCatalog {
             FML_CONSTRUCT,
             FML_COMMON_SETUP,
             FML_CLIENT_SETUP,
+            FML_SERVER_SETUP,
             FML_LOAD_COMPLETE,
             REGISTER_KEY_MAPPINGS,
             REGISTER_MENU_SCREENS,

@@ -100,6 +100,11 @@ public final class InstallFiles {
         return filename.matches("[A-Za-z0-9_][A-Za-z0-9_.+ ()-]{0,199}\\.[jJ][aA][rR]");
     }
 
+    public static boolean matchesExisting(Path target, Download download) throws IOException {
+        return Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && Files.mismatch(target, download.staged()) == -1;
+    }
+
     public static List<Path> publish(Path mods, List<Download> downloads) throws IOException {
         Files.createDirectories(mods);
         Set<String> occupied = new HashSet<>();

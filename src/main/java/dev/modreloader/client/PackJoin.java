@@ -72,6 +72,7 @@ public final class PackJoin {
                 boolean sameServer = state.server().equals(endpoint.toString());
                 boolean optional = sameServer && state.optional();
                 List<PackManifest.Entry> changed = tx.changes(manifest, endpoint, optional);
+                boolean requiresRelaunch = PackTransaction.requiresRelaunch(state, manifest, optional, changed);
                 boolean freshMatch = changed.isEmpty() && state.files().isEmpty()
                         && manifest.files().stream().noneMatch(PackManifest.Entry::optional);
                 if (freshMatch && !tx.matches(state, endpoint.toString(), manifest, optional)) {
@@ -80,7 +81,7 @@ public final class PackJoin {
                 }
                 mc.execute(() -> {
                     if (mc.screen != screen) return;
-                    if (changed.isEmpty() && (tx.matches(state, endpoint.toString(), manifest, optional)
+                    if (!requiresRelaunch && (tx.matches(state, endpoint.toString(), manifest, optional)
                             || freshMatch)) {
                         connect(parent, mc, address, data, quickPlay);
                     } else if (sameServer && state.trusted()) {
@@ -118,8 +119,7 @@ public final class PackJoin {
         Thread.startVirtualThread(() -> {
             try {
                 var changed = tx.changes(manifest, endpoint, optional);
-                boolean restart = !changed.isEmpty() || !tx.state().files().isEmpty()
-                        && !tx.state().revision().equals(manifest.revision());
+                boolean restart = PackTransaction.requiresRelaunch(tx.state(), manifest, optional, changed);
                 tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, entry -> {
                     if (entry.config()) return;
                     var installed = ModList.get().getModFileById(entry.id());

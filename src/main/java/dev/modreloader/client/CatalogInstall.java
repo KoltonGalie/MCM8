@@ -64,9 +64,9 @@ final class CatalogInstall {
             return startupReason != null;
         }
     }
-    private record Prepared(List<Candidate> candidates, List<Path> paths) {}
-    private record LiveBatch(Session session, List<Path> paths, int applied, String reopenWorld,
-                             Consumer<Component> success, Consumer<Component> failure) {}
+    private record Prepared(List<Candidate> candidates, List<Path> paths, Set<Path> reused) {}
+    private record LiveBatch(Session session, List<Path> paths, Set<Path> reused, int applied, int reloadFailures,
+                             String reopenWorld, Consumer<Component> success, Consumer<Component> failure) {}
     private record Session(Object connection, IntegratedServer server, boolean shared) {
         static Session capture(Minecraft minecraft) {
             var server = minecraft.getSingleplayerServer();
@@ -177,22 +177,19 @@ final class CatalogInstall {
                 throw new IOException(download.filename() + " is not a loadable NeoForge mod JAR. " + inspection.error());
             }
             Path onDisk = mods.resolve(download.filename());
-            if ((!hasMods || pinned || languageProvider) && Files.isRegularFile(onDisk)
-                    && Files.mismatch(onDisk, download.staged()) == -1) {
+            if (InstallFiles.matchesExisting(onDisk, download)) {
                 if (languageProvider && RuntimeLanguageProviders.active(onDisk, languageServices)) continue;
                 matchedStaged.add(onDisk);
             }
             boolean root = index == fetched.size() - 1;
             if (hasMods && inspection.mods().stream().allMatch(mod -> loaded.isLoaded(mod.modId()))) {
-                if (pinned) {
+                if (pinned || root) {
                     for (ModInspection.Mod mod : inspection.mods()) {
                         Path current = loaded.getModFileById(mod.modId()).getFile().getFilePath();
                         if (!Files.isRegularFile(current) || Files.mismatch(current, download.staged()) != -1) {
                             throw new IOException(mod.modId() + " is installed with a different build. Replace it before syncing.");
                         }
                     }
-                } else if (root) {
-                    throw new IOException("The requested mod is already loaded. File replacement requires a separate update.");
                 }
                 continue;
             }
@@ -221,7 +218,8 @@ final class CatalogInstall {
             }
         }
         checkStagedIds(mods, installing.keySet(), launchEntries, loaded, matchedStaged);
-        return new Prepared(List.copyOf(candidates), List.copyOf(matchedStaged));
+        List<Path> targets = candidates.stream().map(candidate -> mods.resolve(candidate.download().filename())).toList();
+        return new Prepared(List.copyOf(candidates), targets, Set.copyOf(matchedStaged));
     }
 
     private static Prepared publish(Prepared prepared, boolean stageOnly, Session session) throws IOException {
@@ -234,14 +232,20 @@ final class CatalogInstall {
         }
 
         Path mods = FMLPaths.MODSDIR.get().toAbsolutePath().normalize();
-        List<InstallFiles.Download> downloads = candidates.stream().map(Candidate::download)
-                .filter(download -> !prepared.paths().contains(mods.resolve(download.filename()))).toList();
+        List<InstallFiles.Download> downloads = new ArrayList<>();
+        for (Candidate candidate : candidates) {
+            var download = candidate.download();
+            Path target = mods.resolve(download.filename());
+            if (!prepared.reused().contains(target)) downloads.add(download);
+            else if (!InstallFiles.matchesExisting(target, download)) {
+                throw new IOException(download.filename() + " changed while preparing the install. Try again.");
+            }
+        }
         List<Path> planned = downloads.stream().map(download -> mods.resolve(download.filename())).toList();
         if (ModReloader.WATCHER != null) ModReloader.WATCHER.trackCatalogInstall(planned);
         try {
             InstallFiles.publish(mods, downloads);
-            List<Path> paths = candidates.stream().map(candidate -> mods.resolve(candidate.download().filename())).toList();
-            return new Prepared(candidates, paths);
+            return prepared;
         } catch (IOException | RuntimeException e) {
             if (ModReloader.WATCHER != null) ModReloader.WATCHER.untrackCatalogInstall(planned);
             throw e;
@@ -280,7 +284,7 @@ final class CatalogInstall {
             minecraft.disconnect(new TitleScreen());
         }
         BUSY.set(true);
-        liveBatch = new LiveBatch(Session.capture(minecraft), paths, 0, world, success, failure);
+        liveBatch = new LiveBatch(Session.capture(minecraft), paths, installed.reused(), 0, ClientResourcePacks.reloadFailures(), world, success, failure);
     }
 
     private static String liveBlocker(List<Candidate> candidates, boolean connected) {
@@ -321,9 +325,22 @@ final class CatalogInstall {
     }
 
     static void tick(Minecraft minecraft) {
-        if (liveBatch == null || minecraft.getOverlay() != null) return;
+        if (liveBatch == null || minecraft.getOverlay() != null || ClientResourcePacks.reloadInProgress()) return;
         LiveBatch batch = liveBatch;
         int applied = batch.applied();
+        if (applied > 0 && ClientResourcePacks.reloadFailures() != batch.reloadFailures()) {
+            liveBatch = null;
+            BUSY.set(false);
+            queueRestart(minecraft, batch.paths().subList(applied - 1, batch.paths().size()),
+                    "Minecraft failed to reload resources after loading " + batch.paths().get(applied - 1).getFileName() + ".",
+                    batch.reopenWorld(), () -> {}, batch.success(), batch.failure());
+            return;
+        }
+        if (applied > 0) {
+            Path activated = batch.paths().get(applied - 1);
+            PENDING_RESTART.remove(activated);
+            PENDING_SESSION.remove(activated);
+        }
         if (applied == batch.paths().size()) {
             liveBatch = null;
             BUSY.set(false);
@@ -345,8 +362,8 @@ final class CatalogInstall {
         HotAddEngine.Result result = HotAddEngine.add(path);
         if (result.ok()) {
             if (ModReloader.WATCHER != null) ModReloader.WATCHER.untrackCatalogInstall(List.of(path));
-            liveBatch = new LiveBatch(batch.session(), batch.paths(), applied + 1, batch.reopenWorld(),
-                    batch.success(), batch.failure());
+            liveBatch = new LiveBatch(batch.session(), batch.paths(), batch.reused(), applied + 1,
+                    batch.reloadFailures(), batch.reopenWorld(), batch.success(), batch.failure());
             revision++;
             return;
         }
@@ -363,6 +380,7 @@ final class CatalogInstall {
             List<String> locked = new ArrayList<>();
             List<Path> deleted = new ArrayList<>();
             for (Path pending : remaining) {
+                if (batch.reused().contains(pending)) continue;
                 try {
                     Files.deleteIfExists(pending);
                     deleted.add(pending);
@@ -374,7 +392,7 @@ final class CatalogInstall {
             minecraft.execute(() -> {
                 BUSY.set(false);
                 revision++;
-                String summary = locked.isEmpty() ? "Unapplied JARs removed. "
+                String summary = locked.isEmpty() ? "Live activation stopped. "
                         : "Remove these unapplied files before restarting: " + String.join(", ", locked) + ". ";
                 if (applied > 0) summary = applied + " JAR(s) already active. " + summary;
                 batch.failure().accept(Component.literal(summary + result.message()));
@@ -469,11 +487,8 @@ final class CatalogInstall {
         return !PENDING_RESTART.isEmpty();
     }
 
-    static Set<Path> pendingPaths() {
-        Set<Path> pending = new HashSet<>(PENDING_RESTART);
-        pending.addAll(PENDING_SESSION);
-        return Set.copyOf(pending);
-    }
+    static Set<Path> pendingSessionPaths() { return Set.copyOf(PENDING_SESSION); }
+    static Set<Path> pendingRestartPaths() { return Set.copyOf(PENDING_RESTART); }
 
     static List<String> pendingFiles() {
         return PENDING_RESTART.stream().map(path -> path.getFileName().toString()).toList();

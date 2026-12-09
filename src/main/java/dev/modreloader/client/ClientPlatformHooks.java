@@ -5,6 +5,7 @@ import dev.modreloader.hotadd.DatapackStage;
 import dev.modreloader.hotadd.OneShotReplay;
 import dev.modreloader.inspect.ReplayCatalog;
 import dev.modreloader.hotadd.PlatformHooks;
+import dev.modreloader.hotadd.EventBusSnapshot;
 import dev.modreloader.hotadd.ModNoticeAckPayload;
 import dev.modreloader.hotadd.RegistrySyncRequestPayload;
 import dev.modreloader.hotadd.ServerModNoticePayload;
@@ -27,7 +28,7 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.network.Connection;
-import net.neoforged.fml.DeferredWorkQueue;
+import dev.modreloader.hotadd.FmlEvents;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.moddiscovery.ModFile;
@@ -100,9 +101,7 @@ public final class ClientPlatformHooks implements PlatformHooks {
     }
 
     @Override
-    public void acceptClientLifecycle(ModContainer container) {
-        DeferredWorkQueue queue = new DeferredWorkQueue(
-                "modreloader-" + container.getModId() + "-client");
+    public void acceptSidedLifecycle(List<ModContainer> containers) {
         // Some mods call ItemBlockRenderTypes.setRenderLayer from client setup (or
         // a deferred task). NeoForge guards that with ClientModLoader.isLoading();
         // re-open the flag for the replay window, like the other internal toggles.
@@ -112,18 +111,18 @@ public final class ClientPlatformHooks implements PlatformHooks {
                     net.neoforged.neoforge.client.loading.ClientModLoader.class, "loading", true);
         }
         try {
-            OneShotReplay.fire(container, ReplayCatalog.FML_CLIENT_SETUP,
-                    new FMLClientSetupEvent(container, queue));
-            queue.runTasks();
+            FmlEvents.dispatch(containers, ReplayCatalog.FML_CLIENT_SETUP, FMLClientSetupEvent::new);
         } finally {
             if (!wasLoading) {
                 UnsafeAccess.setStaticBoolean(
                         net.neoforged.neoforge.client.loading.ClientModLoader.class, "loading", false);
             }
         }
-        OneShotReplay.fire(container, ReplayCatalog.REGISTER_KEY_MAPPINGS,
-                new RegisterKeyMappingsEvent(Minecraft.getInstance().options));
-        replayMenuScreens(container);
+        for (ModContainer container : containers) {
+            OneShotReplay.fire(container, ReplayCatalog.REGISTER_KEY_MAPPINGS,
+                    new RegisterKeyMappingsEvent(Minecraft.getInstance().options));
+            replayMenuScreens(container);
+        }
     }
 
     /**
@@ -192,7 +191,7 @@ public final class ClientPlatformHooks implements PlatformHooks {
     }
 
     @Override
-    public void replayCommands() {
+    public void replayCommands(EventBusSnapshot.Snapshot snapshot) throws Throwable {
         if (!ServerCommands.available()) {
             // Title screen / no world yet: there is no integrated server to
             // register into. Quiet on purpose — this is the normal hot-add case.
@@ -200,7 +199,7 @@ public final class ClientPlatformHooks implements PlatformHooks {
                     "[ModReloader] no integrated server yet; commands of the hot-added mod are not registered");
             return;
         }
-        ServerCommands.replay();
+        ServerCommands.replay(snapshot);
     }
 
     @Override

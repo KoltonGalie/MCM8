@@ -13,9 +13,12 @@ import org.objectweb.asm.Type;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
 
@@ -26,17 +29,51 @@ public final class LiveSwitch {
     public record Result(boolean ok, String message) {}
 
     private record Paused(ListenerGate gate, int listeners) {}
+    private record CheckedJar(Path path, BasicFileAttributes attributes, String refusal) {
+        boolean matches(Path current) throws IOException {
+            if (!path.equals(current)) return false;
+            var now = Files.readAttributes(current, BasicFileAttributes.class);
+            return now.size() == attributes.size() && now.lastModifiedTime().equals(attributes.lastModifiedTime())
+                    && java.util.Objects.equals(now.fileKey(), attributes.fileKey());
+        }
+    }
 
     private static final Map<String, Paused> PAUSED = new HashMap<>();
     private static final Map<String, ListenerGate> GATES = new HashMap<>();
 
     private LiveSwitch() {}
 
+    public static boolean isRuntime(String id) {
+        return Set.of(ModReloader.MOD_ID, "minecraft", "neoforge").contains(id);
+    }
+
     public static synchronized boolean isPaused(String id) {
         return PAUSED.containsKey(id);
     }
 
-    public static synchronized Result run(String id, Action action) {
+    public static void switchFromDashboard(String id, Action action, Executor gameThread, Consumer<Result> done) {
+        var file = ModList.get().getModFileById(id);
+        if (action != Action.OFF || file == null || file.getFile().getModInfos().size() != 1) {
+            done.accept(run(id, action));
+            return;
+        }
+        Path path = file.getFile().getFilePath();
+        Thread.startVirtualThread(() -> {
+            try {
+                var attributes = Files.readAttributes(path, BasicFileAttributes.class);
+                var checked = new CheckedJar(path, attributes, inspect(path, id));
+                gameThread.execute(() -> done.accept(run(id, action, checked)));
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                gameThread.execute(() -> done.accept(refused("Could not inspect " + id + ": " + failure.getMessage())));
+            }
+        });
+    }
+
+    public static Result run(String id, Action action) {
+        return run(id, action, null);
+    }
+
+    private static synchronized Result run(String id, Action action, CheckedJar checked) {
         if (!Platform.isClient()) {
             return refused("Live switching is available on the client.");
         }
@@ -60,7 +97,7 @@ public final class LiveSwitch {
         if (RunState.isDirty()) {
             return refused("The live loader needs a restart after a failed hot-add.");
         }
-        if (Set.of(ModReloader.MOD_ID, "minecraft", "neoforge").contains(id)) {
+        if (isRuntime(id)) {
             return refused(id + " is part of the runtime.");
         }
         if (!(NeoForge.EVENT_BUS instanceof EventBus bus)) {
@@ -76,7 +113,10 @@ public final class LiveSwitch {
             if (!Files.isRegularFile(path)) {
                 return refused("Live switching needs a packaged mod JAR.");
             }
-            String reason = inspect(path, id);
+            if (checked != null && !checked.matches(path)) {
+                return refused("The mod JAR changed while it was being checked. Try again.");
+            }
+            String reason = checked == null ? inspect(path, id) : checked.refusal();
             if (reason != null) {
                 return refused(reason);
             }
@@ -111,7 +151,7 @@ public final class LiveSwitch {
             GATES.put(id, gate);
             PAUSED.put(id, new Paused(gate, count));
             ModReloader.LOGGER.info("[MCM8] Paused {} ({} listeners)", id, count);
-            return new Result(true, "Paused " + count + " client game-event listeners for " + id + ".");
+            return new Result(true, "Turned off " + count + " client game-event listeners for " + id + " for this session.");
         } catch (IOException | RuntimeException | LinkageError failure) {
             ModReloader.LOGGER.warn("[MCM8] Could not switch {}", id, failure);
             return refused("Could not switch " + id + ": " + failure.getMessage());
@@ -130,9 +170,9 @@ public final class LiveSwitch {
         if (inspection.mods().size() != 1 || !inspection.mods().getFirst().modId().equals(id)) {
             return "The mod metadata does not match the loaded mod.";
         }
-        if (!inspection.clientSideOnly()) {
-            return "The mod must declare clientSideOnly=true.";
-        }
+        // The switch gates only this mod's attributed client game-event listeners.
+        // ListenerGate verifies every slot before applying a change, including for
+        // ordinary JARs that omit the optional clientSideOnly metadata.
         if (inspection.tier() != ModInspection.Tier.PIN || inspection.accessTransformers()) {
             return "This mod uses mixins, access transformers, registry content, or native code. Restart to disable it.";
         }

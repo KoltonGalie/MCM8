@@ -96,7 +96,6 @@ final class CatalogScreen extends Screen {
     private final Map<Tab, Feedback> feedback = new EnumMap<>(Tab.class);
     private Layout layout;
     private String selectedId;
-    private String checkedId;
     private String query = "";
     private String installedQuery = "";
     private EditBox searchBox;
@@ -224,31 +223,28 @@ final class CatalogScreen extends Screen {
                     () -> Util.getPlatform().openFile(log.toFile())).active = Files.isRegularFile(log);
         } else if (row != null && tab == Tab.BROWSE) {
             boolean shared = hosted();
-            boolean missing = !inventory.containsKey(row.id());
-            String label = missing ? shared ? "Install for session" : "Install" : row.badge();
+            var state = inventory.get(row.id());
+            boolean missing = state == null;
+            boolean retry = state == CatalogInventory.Status.PENDING && !shared && minecraft.getCurrentServer() == null;
+            String label = retry ? "Activate now" : missing ? shared ? "Install for session" : "Install" : row.badge();
             int buttonWidth = shared && missing && !layout.wide() ? Math.min(154, (width - 5) / 2)
                     : Math.min(width, 154);
-            action(label, x, y, buttonWidth, missing ? PRIMARY : SECONDARY,
-                    missing ? DashboardIcon.DOWNLOAD : DashboardIcon.CHECK,
-                    () -> install(row, shared, true)).active = missing && !working && !searching;
+            action(label, x, y, buttonWidth, missing || retry ? PRIMARY : SECONDARY,
+                    retry ? DashboardIcon.POWER : missing ? DashboardIcon.DOWNLOAD : DashboardIcon.CHECK,
+                    () -> install(row, shared, true)).active = (missing || retry) && !working && !searching;
             if (shared && missing) {
                 action("Stage for session", layout.wide() ? x : x + buttonWidth + 5,
                         layout.wide() ? y - 24 : y, buttonWidth, SECONDARY, DashboardIcon.CLOCK,
                         () -> install(row, true, false)).active = !working && !searching;
             }
         } else if (row != null && tab == Tab.INSTALLED) {
-            boolean actionable = !working && !row.id().equals(ModReloader.MOD_ID);
+            boolean actionable = !working && !LiveSwitch.isRuntime(row.id());
             boolean paused = LiveSwitch.isPaused(row.id());
-            LiveSwitch.Action next = paused ? LiveSwitch.Action.ON
-                    : row.id().equals(checkedId) ? LiveSwitch.Action.OFF : LiveSwitch.Action.PREVIEW;
-            String label = switch (next) {
-                case ON -> "Resume";
-                case OFF -> "Pause";
-                default -> "Check switching";
-            };
             int half = (width - 5) / 2;
             int actionWidth = layout.wide() ? width : Math.min(138, half);
-            action(label, x, y, actionWidth, PRIMARY, () -> switchMod(row, next)).active = actionable;
+            action(paused ? "Turn on" : "Turn off", x, y, actionWidth, paused ? PRIMARY : SECONDARY,
+                    DashboardIcon.POWER, () -> switchMod(row, paused ? LiveSwitch.Action.ON : LiveSwitch.Action.OFF))
+                    .active = actionable;
             int updateX = layout.wide() ? x : x + actionWidth + 5;
             int updateY = layout.wide() ? y - 24 : y;
             action("Check updates", updateX, updateY, actionWidth, SECONDARY,
@@ -261,9 +257,10 @@ final class CatalogScreen extends Screen {
             case BROWSE -> projects.stream().map(project -> {
                 var status = inventory.get(project.id());
                 String badge = status == CatalogInventory.Status.INSTALLED ? "Installed"
+                        : status == CatalogInventory.Status.SESSION_PENDING ? "Staged for session"
                         : status == CatalogInventory.Status.PENDING ? "Pending restart" : "";
                 int color = status == CatalogInventory.Status.INSTALLED ? TEAL
-                        : status == CatalogInventory.Status.PENDING ? AMBER : BLUE;
+                        : status != null ? AMBER : BLUE;
                 String description = project.description().isBlank() ? providerName() + " / " + project.slug()
                         : project.description();
                 return new Row(project.id(), project.title(), description, badge, color, null, project.icon());
@@ -277,10 +274,10 @@ final class CatalogScreen extends Screen {
                         .sorted(Comparator.comparing(mod -> mod.getDisplayName().toLowerCase(Locale.ROOT)))
                         .map(mod -> {
                             boolean paused = LiveSwitch.isPaused(mod.getModId());
-                            boolean runtime = mod.getModId().equals(ModReloader.MOD_ID);
+                            boolean runtime = LiveSwitch.isRuntime(mod.getModId());
                             return new Row(mod.getModId(), mod.getDisplayName(),
                                     mod.getModId() + "  /  " + mod.getVersion(),
-                                    runtime ? "Runtime" : paused ? "Paused" : "Loaded",
+                                    runtime ? "Runtime" : paused ? "Off · session" : "Loaded",
                                     runtime ? BLUE : paused ? AMBER : TEAL, null);
                         }).toList();
             }
@@ -388,11 +385,14 @@ final class CatalogScreen extends Screen {
     }
 
     private void switchMod(Row row, LiveSwitch.Action action) {
-        LiveSwitch.Result result = LiveSwitch.run(row.id(), action);
-        checkedId = result.ok() && action == LiveSwitch.Action.PREVIEW ? row.id() : null;
-        Component text = Component.literal(result.message());
-        ModActivity.add("Installed", text, !result.ok());
-        report(text, !result.ok());
+        working = true;
+        setMessage("Checking " + row.name() + "…", false);
+        build();
+        LiveSwitch.switchFromDashboard(row.id(), action, minecraft, result -> {
+            Component text = Component.literal(result.message());
+            ModActivity.add("Installed", text, !result.ok());
+            report(Tab.INSTALLED, text, !result.ok());
+        });
     }
 
     private void checkUpdate(Row row) {
@@ -637,6 +637,10 @@ final class CatalogScreen extends Screen {
             case PLAYERS -> "Offers and readiness appear here while connected.";
             case ACTIVITY -> "Install and switch results appear here.";
         } : row.subtitle();
+        if (tab == Tab.INSTALLED && row != null && !LiveSwitch.isRuntime(row.id())) {
+            description += LiveSwitch.isPaused(row.id())
+                    ? " · Client events are off for this session." : " · Turn off pauses supported client events for this session.";
+        }
         DashboardIcon detailIcon = row != null && row.badge().equals("Installed") ? DashboardIcon.CHECK : tab.icon;
         g.fill(x, y - 1, x + 18, y + 17, 0xFF263B49);
         if (row == null || !CatalogIcons.draw(g, row.icon(), x + 1, y, 16)) {
@@ -686,6 +690,7 @@ final class CatalogScreen extends Screen {
                 g.fill(x + 6, y + 4, x + 21, y + 19, 0xFF334858);
                 DashboardIcon icon = switch (row.badge()) {
                     case "Installed" -> DashboardIcon.CHECK;
+                    case "Off · session" -> DashboardIcon.POWER;
                     case "Pending", "Pending restart" -> DashboardIcon.CLOCK;
                     case "Needs attention" -> DashboardIcon.ALERT;
                     default -> tab == Tab.BROWSE ? DashboardIcon.PACKAGE : tab.icon;

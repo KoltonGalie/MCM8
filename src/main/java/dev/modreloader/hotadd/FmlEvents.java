@@ -1,24 +1,23 @@
 package dev.modreloader.hotadd;
 
 import dev.modreloader.inspect.ReplayCatalog;
+import dev.modreloader.reflect.UnsafeAccess;
 import net.neoforged.fml.DeferredWorkQueue;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModLoadingContext;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.event.lifecycle.FMLConstructModEvent;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.neoforged.fml.event.lifecycle.ParallelDispatchEvent;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
-import java.util.ArrayList;
 import java.util.List;
-import dev.modreloader.reflect.UnsafeAccess;
+import java.util.function.BiFunction;
 
 /**
- * Constructs a hot-added mod and replays the client lifecycle events it missed.
- *
- * <p>A0 deliberately stops at client setup + key mappings. Registry events are
- * out of scope (registry content is handled by {@link RegistryStage}).
+ * Constructs hot-added mods and replays the common and physical-side FML lifecycle phases.
+ * Registry events are handled by {@link RegistryStage}.
  */
 public final class FmlEvents {
     private FmlEvents() {
@@ -35,6 +34,12 @@ public final class FmlEvents {
      * between construction and common setup (that is the normal startup order).
      */
     public static void construct(ModContainer container) throws Throwable {
+        DeferredWorkQueue queue = new DeferredWorkQueue("modreloader-construct");
+        construct(container, queue);
+        queue.runTasks();
+    }
+
+    static void construct(ModContainer container, DeferredWorkQueue constructQueue) throws Throwable {
         MethodHandle construct = UnsafeAccess.trusted().findVirtual(
                 ModContainer.class, "constructMod", MethodType.methodType(void.class));
 
@@ -49,10 +54,8 @@ public final class FmlEvents {
             context.setActiveContainer(null);
         }
 
-        DeferredWorkQueue constructQueue = queue(container, "construct");
         OneShotReplay.fire(container, ReplayCatalog.FML_CONSTRUCT,
                 new FMLConstructModEvent(container, constructQueue));
-        constructQueue.runTasks();
     }
 
     /** Common setup, client setup/key mappings and load-complete. */
@@ -77,16 +80,7 @@ public final class FmlEvents {
 
     /** {@code FMLCommonSetupEvent} for every container, then their queued tasks. */
     public static void commonSetupAll(List<ModContainer> containers) throws Throwable {
-        List<DeferredWorkQueue> commonQueues = new ArrayList<>();
-        for (ModContainer container : containers) {
-            DeferredWorkQueue commonQueue = queue(container, "common");
-            OneShotReplay.fire(container, ReplayCatalog.FML_COMMON_SETUP,
-                    new FMLCommonSetupEvent(container, commonQueue));
-            commonQueues.add(commonQueue);
-        }
-        for (DeferredWorkQueue commonQueue : commonQueues) {
-            commonQueue.runTasks();
-        }
+        dispatch(containers, ReplayCatalog.FML_COMMON_SETUP, FMLCommonSetupEvent::new);
     }
 
     /**
@@ -99,19 +93,16 @@ public final class FmlEvents {
      * the hot-add reload before calling this, so the same is true here.
      */
     public static void sidedSetupAll(List<ModContainer> containers) throws Throwable {
-        for (ModContainer container : containers) {
-            // Client-only events: a dedicated server must not replay these, so the
-            // side hook decides instead of the engine.
-            PlatformHooks.get().acceptClientLifecycle(container);
-
-            DeferredWorkQueue completeQueue = queue(container, "complete");
-            OneShotReplay.fire(container, ReplayCatalog.FML_LOAD_COMPLETE,
-                    new FMLLoadCompleteEvent(container, completeQueue));
-            completeQueue.runTasks();
-        }
+        PlatformHooks.get().acceptSidedLifecycle(containers);
+        dispatch(containers, ReplayCatalog.FML_LOAD_COMPLETE, FMLLoadCompleteEvent::new);
     }
 
-    private static DeferredWorkQueue queue(ModContainer container, String phase) {
-        return new DeferredWorkQueue("modreloader-" + container.getModId() + "-" + phase);
+    public static <T extends ParallelDispatchEvent> void dispatch(List<ModContainer> containers, String event,
+            BiFunction<ModContainer, DeferredWorkQueue, T> factory) {
+        DeferredWorkQueue queue = new DeferredWorkQueue("modreloader-" + event);
+        for (ModContainer container : containers) {
+            OneShotReplay.fire(container, event, factory.apply(container, queue));
+        }
+        queue.runTasks();
     }
 }

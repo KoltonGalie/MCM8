@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 final class CatalogInventory {
-    enum Status { INSTALLED, PENDING }
+    enum Status { INSTALLED, SESSION_PENDING, PENDING }
 
     private record Key(ModCatalog.Provider provider, Path file) {}
     private record Match(BasicFileAttributes attributes, String project) {}
@@ -38,7 +38,8 @@ final class CatalogInventory {
 
     static void check(ModCatalog.Provider provider, Consumer<Map<String, Status>> complete) {
         Minecraft minecraft = Minecraft.getInstance();
-        Set<Path> pending = CatalogInstall.pendingPaths();
+        Set<Path> sessionPending = CatalogInstall.pendingSessionPaths();
+        Set<Path> restartPending = CatalogInstall.pendingRestartPaths();
         Set<Path> loaded = new LinkedHashSet<>();
         for (var mod : ModList.get().getMods()) {
             if (mod.getModId().equals("minecraft") || mod.getModId().equals("neoforge")) continue;
@@ -68,7 +69,7 @@ final class CatalogInventory {
                         Match match = CACHE.get(new Key(provider, path));
                         if (match != null && attributes.size() == match.attributes().size()
                                 && attributes.lastModifiedTime().equals(match.attributes().lastModifiedTime())) {
-                            add(result, pending, path, match.project());
+                            add(result, restartPending, sessionPending, path, match.project());
                             continue;
                         }
                         if (attributes.size() > 256L * 1024 * 1024) continue;
@@ -89,7 +90,7 @@ final class CatalogInventory {
                         String project = matches.getOrDefault(identifier, "");
                         for (Path path : byIdentifier.get(identifier)) {
                             CACHE.put(new Key(provider, path), new Match(seen.get(path), project));
-                            add(result, pending, path, project);
+                            add(result, restartPending, sessionPending, path, project);
                         }
                     }
                 }
@@ -102,10 +103,12 @@ final class CatalogInventory {
         });
     }
 
-    private static void add(Map<String, Status> result, Set<Path> pending, Path path, String project) {
+    private static void add(Map<String, Status> result, Set<Path> restartPending, Set<Path> sessionPending,
+                            Path path, String project) {
         if (project.isBlank()) return;
-        Status status = pending.contains(path) ? Status.PENDING : Status.INSTALLED;
-        result.merge(project, status, (old, next) -> old == Status.INSTALLED ? old : next);
+        Status status = sessionPending.contains(path) ? Status.SESSION_PENDING
+                : restartPending.contains(path) ? Status.PENDING : Status.INSTALLED;
+        result.merge(project, status, (old, next) -> old.compareTo(next) < 0 ? old : next);
     }
 
     static String sha512(Path path) throws IOException {

@@ -3,6 +3,10 @@ package dev.modreloader.server;
 import dev.modreloader.ModReloader;
 import dev.modreloader.hotadd.DatapackStage;
 import dev.modreloader.hotadd.PlatformHooks;
+import dev.modreloader.hotadd.EventBusSnapshot;
+import dev.modreloader.hotadd.FmlEvents;
+import dev.modreloader.inspect.ReplayCatalog;
+import net.neoforged.fml.event.lifecycle.FMLDedicatedServerSetupEvent;
 import dev.modreloader.hotadd.Rollback;
 import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceLocation;
@@ -31,8 +35,8 @@ public final class ServerPlatformHooks implements PlatformHooks {
     }
 
     @Override
-    public void acceptClientLifecycle(ModContainer container) {
-        // A dedicated server has no client lifecycle to replay.
+    public void acceptSidedLifecycle(List<ModContainer> containers) {
+        FmlEvents.dispatch(containers, ReplayCatalog.FML_SERVER_SETUP, FMLDedicatedServerSetupEvent::new);
     }
 
     @Override
@@ -44,8 +48,8 @@ public final class ServerPlatformHooks implements PlatformHooks {
     }
 
     @Override
-    public void replayCommands() {
-        ServerCommands.replay();
+    public void replayCommands(EventBusSnapshot.Snapshot snapshot) throws Throwable {
+        ServerCommands.replay(snapshot);
     }
 
     @Override

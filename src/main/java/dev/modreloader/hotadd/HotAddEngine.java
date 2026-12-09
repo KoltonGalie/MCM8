@@ -12,6 +12,7 @@ import dev.modreloader.inspect.ModInspector;
 import dev.modreloader.inspect.RegistrationAudit;
 import dev.modreloader.inspect.RegistrationAuditScanner;
 import net.neoforged.bus.api.EventListener;
+import net.neoforged.fml.DeferredWorkQueue;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.moddiscovery.ModFile;
@@ -855,11 +856,13 @@ public final class HotAddEngine {
         PlatformHooks hooks = PlatformHooks.get();
         run.hooks = hooks;
         run.keysBefore = hooks.keyMappingCount();
+        var constructQueue = new DeferredWorkQueue("modreloader-construct");
         for (ModContainer container : run.containers) {
-            FmlEvents.construct(container);
+            FmlEvents.construct(container, constructQueue);
             run.constructed = true;
             run.loaded.add(container.getModId());
         }
+        constructQueue.runTasks();
         if (run.registryContent) {
             run.customRegistryOpened = true;
             try {
@@ -1132,7 +1135,7 @@ public final class HotAddEngine {
         //     this targets the integrated server (and is a no-op at the title
         //     screen); the side decides, the engine does not.
         run.commandsReplayed = true;
-        hooks.replayCommands();
+        hooks.replayCommands(run.busSnapshot);
         // The mod is constructed and every one-shot setup ran, including the payload
         // setup of already-open connections. Only now may the server tick again:
         // released earlier, Create's server tick sent a clientbound payload before

@@ -6,6 +6,11 @@
 > [inspect/RegistrationAuditScanner](../../src/main/java/dev/modreloader/inspect/RegistrationAuditScanner.java)（扫 jar）+
 > [dev/RegAuditCheck](../../src/dev/java/dev/modreloader/dev/RegAuditCheck.java)（harness）。
 
+The audit also covers physical-side setup. MCM8 sends `FMLClientSetupEvent`
+on the client and `FMLDedicatedServerSetupEvent` on dedicated servers. Each
+phase drains its shared work queue after all participating containers have
+received that phase. The load-complete phase follows sided setup.
+
 ## 1. 问题
 
 NeoForge 的 mod bus 上有一批**只在启动时 fire 一次**的注册事件。热加的模组永远错过它们，

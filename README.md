@@ -1,9 +1,9 @@
 # MCM8
 
 MCM8 is a NeoForge 1.21.1 fork of [Liu Mei's NoRestart](https://github.com/WanConcubine/Mod-Reloader).
-It adds session-only pause and resume for supported client event listeners,
-with a preview before applying a switch. The existing NoRestart hot-add
-engine and `/modreloader add` remain available.
+MCM8 can download and activate compatible mods while Minecraft is running. The
+Installed tab can also pause and resume supported client event listeners for the
+current session. The NoRestart hot-add command `/modreloader add` remains available.
 
 Dedicated NeoForge servers can publish a versioned client pack and host a
 browser map with 2D and Angled views, landmarks, opt-in player locations, and
@@ -16,12 +16,12 @@ configured web origin and checksums verify the advertised bytes. Review the
 files and configs in the first-join prompt before approving them.
 
 1. Put the MCM8 JAR in your NeoForge 1.21.1 instance's `mods` folder and remove any older Neo Live Switch or NoRestart JAR from that instance. They share the `modreloader` ID.
-2. Start the game and join a world. In chat, run `/modreloader switch preview <mod-id>`.
-3. If the preview accepts the mod, use `/modreloader switch off <mod-id>` to pause its supported callbacks and `/modreloader switch on <mod-id>` to resume them. Use `/modreloader switch status <mod-id>` to see the session state.
+2. Open **Browse mods → Installed** from the title or pause menu and select a mod.
+3. Click **Turn off** to pause eligible callbacks. The row shows **Off · session** when the switch succeeds. Click **Turn on** to resume. In a world, the same actions are available through `/modreloader switch off <mod-id>` and `/modreloader switch on <mod-id>`. The command also accepts `preview` and `status`.
 
 The switch targets callbacks already registered on NeoForge's client game
 event bus. It keeps their original dispatch priority, order, and cancellation
-behavior. It requires a packaged, single-mod JAR declaring `clientSideOnly=true`
+behavior. It requires a packaged, single-mod JAR with attributable client event listeners
 and refuses known startup transforms, registry content, datapacks, bundled
 libraries, native code, and mods that other loaded mods require. Static
 inspection cannot account for work outside the event bus, including background
@@ -33,8 +33,8 @@ state. Live JAR replacement and full unload require a restart.
 Click the **Browse mods** icon at the top right of the title or pause menu.
 In a world, `/modreloader menu` opens the same dashboard.
 
-- **Browse** searches Modrinth and CurseForge as you type. It displays catalog thumbnails when supported and marks matching local JARs as **Installed** or **Pending restart**.
-- **Installed** lists mod IDs, versions, and live-switch state. **Check switching** validates a mod before its Pause action becomes available. **Check updates** identifies the installed JAR by checksum on Modrinth and reports the latest matching release.
+- **Browse** searches Modrinth and CurseForge as you type. **Activate now** retries a locally staged mod from the title screen or a private singleplayer world. Shared-session files show **Staged for session** until the coordinated update.
+- **Installed** lists mod IDs, versions, and live-switch state. **Turn off** checks eligibility in the background and explains any restriction. **Check updates** identifies the installed JAR by checksum on Modrinth and reports the latest matching release.
 - **Players** shows the current Minecraft roster, latency, and host-visible rollout readiness. Guests can review pending offers here.
 - **Activity** shows recent operations and the mods waiting for a restart. It also opens the local game log.
 

@@ -40,7 +40,7 @@ public final class StockAccess {
     private record Operation(Member member, String callDescriptor, int opcode) {}
 
     private record Rules(Set<Member> members, Set<Member> finalWrites) {}
-    private record Scope(Set<Member> members, Set<Operation> operations) {}
+    private record Scope(Rules rules, Set<Operation> operations) {}
 
     private static final ConcurrentHashMap<Module, Scope> SCOPES = new ConcurrentHashMap<>();
     private static final Handle BOOTSTRAP = new Handle(Opcodes.H_INVOKESTATIC,
@@ -87,18 +87,17 @@ public final class StockAccess {
         // Verify descriptors against the actual runtime before the mod constructor runs.
         ClassLoader loader = module.getClassLoader();
         for (Operation operation : operations) {
+            // FML rejects client classes on a dedicated server. A universal JAR may
+            // still reference them in its client entry points. Validate these sites
+            // on actual linkage, under the same member and final-write checks.
+            if (net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.DEDICATED_SERVER
+                    && operation.member().owner().startsWith("net/minecraft/client/")) continue;
             Class<?> owner = Class.forName(operation.member().owner().replace('/', '.'), false, loader);
             MethodType type = MethodType.fromMethodDescriptorString(operation.callDescriptor(), loader);
-            if (operation.opcode() == Opcodes.PUTFIELD || operation.opcode() == Opcodes.PUTSTATIC) {
-                Field field = owner.getDeclaredField(operation.member().name());
-                if (Modifier.isFinal(field.getModifiers()) && !rules.finalWrites().contains(operation.member())) {
-                    throw new IllegalArgumentException("Field write requires a final-removal rule: " + field);
-                }
-            }
-            resolve(type, operation.member().name(), owner, operation.opcode());
+            resolveOperation(rules, operation, type, owner);
         }
 
-        Scope scope = new Scope(rules.members(), Set.copyOf(operations));
+        Scope scope = new Scope(rules, Set.copyOf(operations));
         if (!installed) {
             JvmAccess.get().addTransformer(new AccessTransformer());
             installed = true;
@@ -121,10 +120,23 @@ public final class StockAccess {
         };
         Member member = new Member(Type.getInternalName(owner), name, descriptor);
         Scope allowed = SCOPES.get(caller.lookupClass().getModule());
-        if (allowed == null || !allowed.operations().contains(new Operation(member, type.descriptorString(), opcode))) {
+        Operation operation = new Operation(member, type.descriptorString(), opcode);
+        if (allowed == null || !allowed.operations().contains(operation)) {
             throw new BootstrapMethodError("No access-transformer rule for " + owner.getName() + "." + name);
         }
-        return new ConstantCallSite(resolve(type, name, owner, opcode).asType(type));
+        return new ConstantCallSite(resolveOperation(allowed.rules(), operation, type, owner).asType(type));
+    }
+
+    private static MethodHandle resolveOperation(Rules rules, Operation operation, MethodType type, Class<?> owner)
+            throws ReflectiveOperationException {
+        Member member = operation.member();
+        if (operation.opcode() == Opcodes.PUTFIELD || operation.opcode() == Opcodes.PUTSTATIC) {
+            Field field = owner.getDeclaredField(member.name());
+            if (Modifier.isFinal(field.getModifiers()) && !rules.finalWrites().contains(member)) {
+                throw new IllegalArgumentException("Field write requires a final-removal rule: " + field);
+            }
+        }
+        return resolve(type, member.name(), owner, operation.opcode());
     }
 
     static MethodHandle resolve(MethodType type, String name, Class<?> owner, int opcode)
@@ -276,7 +288,7 @@ public final class StockAccess {
             Scope scope = SCOPES.get(module);
             if (scope == null) return null;
             try {
-                return rewrite(new ClassReader(bytes), scope.members(), scope.operations()).bytes();
+                return rewrite(new ClassReader(bytes), scope.rules().members(), scope.operations()).bytes();
             } catch (RuntimeException failure) {
                 ModReloader.LOGGER.error("[MCM8] Cannot adapt member access in {}", className, failure);
                 return new byte[1];

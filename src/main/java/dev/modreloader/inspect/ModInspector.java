@@ -1,5 +1,7 @@
 package dev.modreloader.inspect;
 
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
+import com.electronwill.nightconfig.toml.TomlParser;
 import cpw.mods.jarhandling.JarContents;
 import dev.modreloader.ModReloader;
 import net.neoforged.fml.ModList;
@@ -7,7 +9,6 @@ import net.neoforged.fml.loading.moddiscovery.ModFile;
 import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 import net.neoforged.fml.loading.moddiscovery.ModFileParser;
 import net.neoforged.fml.loading.moddiscovery.readers.JarModsDotTomlModFileReader;
-import net.neoforged.neoforgespi.language.IConfigurable;
 import net.neoforged.neoforgespi.language.IModFileInfo;
 import net.neoforged.neoforgespi.language.IModInfo;
 import net.neoforged.neoforgespi.locating.IModFile;
@@ -27,10 +28,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -110,18 +108,13 @@ public final class ModInspector {
 
             List<ModInspection.Dependency> dependencies = new ArrayList<>();
             for (IModInfo info : infos) {
-                for (IConfigurable dependency : fileInfo.getConfigList("dependencies", info.getModId())) {
-                    Optional<String> id = dependency.getConfigElement("modId");
-                    if (id.isEmpty()) {
-                        continue;
-                    }
-                    Optional<String> type = dependency.getConfigElement("type");
-                    Optional<String> range = dependency.getConfigElement("versionRange");
-                    boolean required = type.map("required"::equalsIgnoreCase).orElse(false);
-                    boolean satisfied = hotIds.contains(id.get())
-                            || (ModList.get() != null && ModList.get().isLoaded(id.get()));
-                    dependencies.add(new ModInspection.Dependency(id.get(),
-                            range.orElse(""), required, satisfied));
+                for (var dependency : info.getDependencies()) {
+                    if (!dependency.getSide().isCorrectSide()) continue;
+                    String id = dependency.getModId();
+                    boolean required = dependency.getType() == IModInfo.DependencyType.REQUIRED;
+                    boolean satisfied = hotIds.contains(id) || (ModList.get() != null && ModList.get().isLoaded(id));
+                    dependencies.add(new ModInspection.Dependency(id, dependency.getVersionRange().toString(),
+                            required, satisfied));
                 }
             }
 
@@ -236,25 +229,30 @@ public final class ModInspector {
      * nested metadata only — classes are not scanned, so the tier stays PIN unless
      * the nested toml declares mixins.
      */
-    private static ModInspection inspectWrapper(Path wrapper) {
+    static ModInspection inspectWrapper(Path wrapper) {
         WrapperJars.Nested nested = WrapperJars.nestedMod(wrapper);
         if (nested == null) {
             return null;
         }
         try {
             String toml = new String(nested.modsToml(), StandardCharsets.UTF_8);
-            String modId = modsValue(toml, "modId");
+            var metadata = new TomlParser().parse(toml);
+            List<UnmodifiableConfig> mods = metadata.getOrElse("mods", List.of());
+            if (mods.isEmpty()) return null;
+            UnmodifiableConfig mod = mods.getFirst();
+            String modId = mod.get("modId");
             if (modId == null) {
                 return null;
             }
-            String version = modsValue(toml, "version");
-            String displayName = modsValue(toml, "displayName");
+            String version = mod.getOrElse("version", "");
+            String displayName = mod.getOrElse("displayName", modId);
             Set<String> hotIds = new HashSet<>();
             hotIds.add(modId);
             hotIds.addAll(WrapperJars.nestedModIds(wrapper));
-            List<ModInspection.Dependency> dependencies = parseDependencies(toml, hotIds);
+            List<UnmodifiableConfig> declarations = metadata.getOrElse(List.of("dependencies", modId), List.of());
+            List<ModInspection.Dependency> dependencies = parseDependencies(declarations, hotIds);
             boolean alreadyLoaded = ModList.get() != null && ModList.get().isLoaded(modId);
-            boolean mixins = toml.contains("[[mixins]]");
+            boolean mixins = !metadata.getOrElse("mixins", List.of()).isEmpty();
 
             List<String> notes = new ArrayList<>();
             notes.add("wrapper: uses nested " + nested.nestedPath());
@@ -267,50 +265,33 @@ public final class ModInspector {
             }
             ModInspection.Tier tier = mixins ? ModInspection.Tier.FEI : ModInspection.Tier.PIN;
             return new ModInspection(wrapper, wrapper.getFileName().toString(),
-                    List.of(new ModInspection.Mod(modId,
-                            displayName == null ? modId : displayName,
-                            version == null ? "" : version)),
+                    List.of(new ModInspection.Mod(modId, displayName, version)),
                     tier, mixins, false, false, alreadyLoaded,
-                    "true".equalsIgnoreCase(plainValue(toml, "clientSideOnly")), false,
+                    metadata.getOrElse("clientSideOnly", false), false,
                     dependencies, notes, null);
         } catch (Throwable t) {
             return failed(wrapper, "wrapper jar: cannot read the nested mod metadata (" + t + ")");
         }
     }
 
-    private static List<ModInspection.Dependency> parseDependencies(String toml, Set<String> hotIds) {
+    private static List<ModInspection.Dependency> parseDependencies(List<UnmodifiableConfig> declarations,
+                                                                    Set<String> hotIds) {
         List<ModInspection.Dependency> dependencies = new ArrayList<>();
-        Matcher blocks = Pattern.compile("\\[\\[dependencies\\.[^\\]]+\\]\\]([^\\[]*)").matcher(toml);
-        while (blocks.find()) {
-            String body = blocks.group(1);
-            String id = plainValue(body, "modId");
+        for (var declaration : declarations) {
+            String side = declaration.getOrElse("side", "BOTH");
+            if (!IModInfo.DependencySide.valueOf(side.toUpperCase(Locale.ROOT)).isCorrectSide()) continue;
+            String id = declaration.get("modId");
             if (id == null) {
                 continue;
             }
-            String type = plainValue(body, "type");
-            String range = plainValue(body, "versionRange");
+            String type = declaration.getOrElse("type", "required");
+            String range = declaration.getOrElse("versionRange", "");
             boolean required = "required".equalsIgnoreCase(type);
             boolean satisfied = hotIds.contains(id)
                     || (ModList.get() != null && ModList.get().isLoaded(id));
-            dependencies.add(new ModInspection.Dependency(id, range == null ? "" : range,
-                    required, satisfied));
+            dependencies.add(new ModInspection.Dependency(id, range, required, satisfied));
         }
         return dependencies;
-    }
-
-    /** {@code key = "value"} inside the first {@code [[mods]]} block. */
-    private static String modsValue(String toml, String key) {
-        int start = toml.indexOf("[[mods]]");
-        if (start < 0) {
-            return null;
-        }
-        int end = toml.indexOf("[[", start + 8);
-        return plainValue(end < 0 ? toml.substring(start) : toml.substring(start, end), key);
-    }
-
-    private static String plainValue(String toml, String key) {
-        Matcher matcher = Pattern.compile("(?m)^\\s*" + key + "\\s*=\\s*\"([^\"]*)\"").matcher(toml);
-        return matcher.find() ? matcher.group(1) : null;
     }
 
     private static ScanResult scanJar(Path jar) {
