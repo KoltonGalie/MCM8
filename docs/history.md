@@ -2839,3 +2839,7 @@ FML 的 `ConfigTracker.loadConfigs(Type.SERVER, …)` 在**世界启动**时遍�
 ### 2026-12-09 — Free orbit on the web map (0.3.17)
 
 Both web viewers project exposed faces and cutout models using continuous bearing and pitch. Headless Chrome exercised mouse and touch drags against 12 saved chunks in the bundled viewer and the hosted candidate. Checks covered center and zoom stability, tilt limits, projected headings, two-finger zoom, panning, and reopening a shared angle. The hosted panel bundles the camera and texture renderer so it can serve the new controls with the 0.3.16 terrain backend.
+
+### 2026-12-10 — Mouse controls and player navigation (0.3.18)
+
+Left-drag pans and right-drag rotates the Angled camera. Both viewers render nearby player models using the shared camera and skin renderer. The jump menu follows the visible player feed and can switch dimensions.

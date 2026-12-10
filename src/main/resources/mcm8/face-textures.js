@@ -45,13 +45,16 @@ globalThis.MCM8Camera = (() => {
     return {bearing,pitch,xx,xy,zx,zy,dx,dz,rise,heightDepth,project,inverse,heading,sides,visible,solid,
       depth:(x,z)=>dx*x+dz*z};
   }
-  // In Angled view a single drag orbits by default. Pan mode reverses the modifier.
+  // The toggle only applies to single-finger drags. Mouse buttons keep their own actions.
   function gestures(canvas,button,api) {
     const points=new Map();
-    let orbit=true, alternate=false, movedCamera=false;
+    let touchOrbit=true, movedCamera=false;
     button.setAttribute("aria-pressed","true");
-    button.title="Drag sideways to rotate and vertically to tilt. Turn Orbit off to pan.";
-    button.onclick=()=>{orbit=!orbit;button.setAttribute("aria-pressed",String(orbit));};
+    button.title="Choose whether one finger rotates or pans. With a mouse, left-drag pans and right-drag rotates or tilts.";
+    button.onclick=()=>{
+      touchOrbit=!touchOrbit;
+      button.setAttribute("aria-pressed",String(touchOrbit));
+    };
     const summary=()=>{
       const [a,b]=points.values();
       return b ? {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.hypot(a.x-b.x,a.y-b.y)} : a;
@@ -59,14 +62,17 @@ globalThis.MCM8Camera = (() => {
     canvas.addEventListener("contextmenu",e=>{if(api.angled()) e.preventDefault();});
     canvas.addEventListener("pointerdown",e=>{
       if(points.size>=2 || (e.button!==0 && !(api.angled() && e.button===2))) return;
-      if(!points.size) alternate=e.button===2 || e.shiftKey;
-      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      const orbit=e.button===2 || (e.pointerType==="touch" && touchOrbit);
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY,orbit});
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener("pointermove",e=>{
-      if(!points.has(e.pointerId)) {api.hover?.(e);return;}
-      const a=summary();points.set(e.pointerId,{x:e.clientX,y:e.clientY});const b=summary();
-      if(points.size===1 && api.angled() && orbit!==alternate) {
+      const point=points.get(e.pointerId);
+      if(!point) {api.hover?.(e);return;}
+      const a=summary();
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY,orbit:point.orbit});
+      const b=summary();
+      if(points.size===1 && api.angled() && point.orbit) {
         api.orient((b.x-a.x)*.4,(a.y-b.y)*.25); movedCamera=true;
       } else api.pan(a,b,a.span>0 && b.span>0 ? b.span/a.span : 1);
     });
@@ -263,4 +269,144 @@ globalThis.MCM8Textures = (() => {
     return true;
   }
   return {paint,top,mob};
+})();
+globalThis.MCM8Players = (() => {
+  const skins=new Map();
+  const flatCamera=MCM8Camera.pose(-45,45);
+  let fallback;
+
+  function loadSkin(url,redraw) {
+    if (!/^https:\/\/textures\.minecraft\.net\/texture\/[a-f0-9]{32,128}$/.test(url || "")) return null;
+    const old=skins.get(url);
+    if (old && (!old.failed || Date.now()-old.failed<60000)) return old.image;
+    if (skins.size>=64) skins.delete(skins.keys().next().value);
+    const entry={image:null}; skins.set(url,entry);
+    const image=new Image();
+    image.crossOrigin="anonymous"; image.referrerPolicy="no-referrer";
+    image.onload=()=>{
+      if (skins.get(url)!==entry) return;
+      if (image.width===64 && [32,64].includes(image.height)) {
+        entry.image=image;
+        if (image.height===64) {
+          const probe=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+          probe.drawImage(image,0,0);
+          entry.slim=[20,24,29].every(y=>!probe.getImageData(54,y,1,1).data[3]);
+        }
+      } else entry.failed=Date.now();
+      redraw();
+    };
+    image.onerror=()=>{entry.failed=Date.now();};
+    image.src=url;
+    return null;
+  }
+
+  function retain(players) {
+    const urls=new Set(players.map(player=>player.skin));
+    for (const url of skins.keys()) if (!urls.has(url)) skins.delete(url);
+  }
+
+  function defaultFace() {
+    if (fallback) return fallback;
+    fallback=document.createElement("canvas");
+    fallback.width=fallback.height=8;
+    const face=fallback.getContext("2d");
+    face.fillStyle="#ae8566"; face.fillRect(0,0,8,8);
+    face.fillStyle="#443729"; face.fillRect(0,0,8,2); face.fillRect(0,2,1,2); face.fillRect(7,2,1,2);
+    face.fillStyle="#20272b"; face.fillRect(1,4,2,1); face.fillRect(5,4,2,1);
+    face.fillStyle="#715044"; face.fillRect(3,6,2,1);
+    return fallback;
+  }
+
+  function drawModel(g,skin,slim,yaw,px,py,zoom,camera) {
+    const legacy=skin.height===32;
+    const arm=slim ? 3 : 4;
+    const radians=yaw*Math.PI/180, cos=Math.cos(radians), sin=Math.sin(radians);
+    const horizontal=Math.max(.9,Math.min(2.6,zoom*.044))*1.16, vertical=1.65;
+    const faces=[];
+    function point(x,y,z) {
+      const wx=cos*x-sin*z, wz=sin*x+cos*z;
+      const [u,v]=camera.project(wx,wz,y*vertical);
+      return [px+u*horizontal,py+v*horizontal,camera.depth(wx,wz)+y*vertical*camera.heightDepth];
+    }
+    function box(x,y,z,w,h,d,u,v,layer=0,mirror=false) {
+      const x0=x-layer, x1=x+w+layer, y0=y-layer, y1=y+h+layer, z0=z-layer, z1=z+d+layer;
+      const a=point(x0,y1,z0), b=point(x1,y1,z0), c=point(x1,y1,z1), e=point(x0,y1,z1);
+      const lowA=point(x0,y0,z0), lowB=point(x1,y0,z0), lowC=point(x1,y0,z1), lowE=point(x0,y0,z1);
+      function face(s,t,sw,sh,origin,right,down,shade,flip=false) {
+        const [ax,ay]=origin, [ux,uy,ud]=right, [vx,vy,vd]=down;
+        if ((ux-ax)*(vy-ay)-(uy-ay)*(vx-ax)<=0) return;
+        faces.push({s,t,sw,sh,ax,ay,ux:(ux-ax)/sw,uy:(uy-ay)/sw,vx:(vx-ax)/sh,vy:(vy-ay)/sh,
+          depth:(ud+vd)/2,shade,flip});
+      }
+      face(u+d,v,w,d,a,b,e,"none",mirror);
+      face(u+d,v+d,w,h,e,c,lowE,"none",mirror);
+      face(u+2*d+w,v+d,w,h,b,a,lowB,"brightness(.84)",mirror);
+      face(mirror ? u : u+d+w,v+d,d,h,c,b,lowC,"brightness(.77)",mirror);
+      face(mirror ? u+d+w : u,v+d,d,h,a,e,lowA,"brightness(.77)",mirror);
+    }
+    function part(x,y,w,h,u,v,outerU,outerV,mirror=false) {
+      box(x,y,-2,w,h,4,u,v,0,mirror);
+      if (!legacy) box(x,y,-2,w,h,4,outerU,outerV,.22);
+    }
+    part(-4,0,4,12,0,16,0,32);
+    part(0,0,4,12,legacy?0:16,legacy?16:48,0,48,legacy);
+    part(-4-arm,12,arm,12,40,16,40,32);
+    part(-4,12,8,12,16,16,16,32);
+    part(4,12,arm,12,legacy?40:32,legacy?16:48,48,48,legacy);
+    box(-4,24,-4,8,8,8,0,0);
+    box(-4,24,-4,8,8,8,32,0,.28);
+    faces.sort((a,b)=>a.depth-b.depth);
+    for (const f of faces) {
+      g.save();
+      g.transform(f.ux,f.uy,f.vx,f.vy,f.ax,f.ay);
+      if (f.flip) {g.translate(f.sw,0);g.scale(-1,1);}
+      g.filter=f.shade;
+      g.drawImage(skin,f.s,f.t,f.sw,f.sh,0,0,f.sw,f.sh);
+      g.restore();
+    }
+  }
+
+  function draw(g,player,px,py,zoom,camera,redraw,showSkin=true) {
+    const skin=showSkin ? loadSkin(player.skin,redraw) : null;
+    g.save();
+    g.imageSmoothingEnabled=false;
+    if (skin && zoom>=12) {
+      const yaw=Number.isFinite(player.yaw) ? player.yaw : 0;
+      drawModel(g,skin,skins.get(player.skin).slim,yaw,px,py,zoom,camera || flatCamera);
+    } else if (showSkin) {
+      if (skin) {
+        g.drawImage(skin,8,8,8,8,px-10,py-20,20,20);
+        g.drawImage(skin,40,8,8,8,px-10,py-20,20,20);
+      } else g.drawImage(defaultFace(),px-10,py-20,20,20);
+    } else {
+      g.fillStyle="#ffdd8d";
+      g.beginPath(); g.arc(px,py-5,5,0,Math.PI*2); g.fill();
+    }
+    g.font="600 13px system-ui"; g.textAlign="center"; g.textBaseline="top";
+    g.strokeStyle="#17201c"; g.lineJoin="round"; g.lineWidth=3; g.fillStyle="#ffec9d";
+    g.strokeText(player.name,px,py+4);
+    g.fillText(player.name,px,py+4);
+    g.restore();
+  }
+  function jumpMenu(select,jump) {
+    let latest=[];
+    let names=[];
+    select.addEventListener("change",()=>{
+      const player=latest.find(item=>item.name===select.value);
+      select.value="";
+      if (player) jump(player);
+    });
+    return players=>{
+      latest=players.filter(player=>typeof player.name==="string" &&
+        Number.isFinite(player.x) && Number.isFinite(player.z));
+      const next=latest.map(player=>player.name).sort((a,b)=>a.localeCompare(b));
+      if (next.length!==names.length || next.some((name,i)=>name!==names[i])) {
+        names=next;
+        select.replaceChildren(new Option("Jump to player",""),...names.map(name=>new Option(name,name)));
+      }
+      select.disabled=!names.length;
+    };
+  }
+
+  return {draw,retain,jumpMenu};
 })();

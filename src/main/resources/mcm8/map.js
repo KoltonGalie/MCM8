@@ -154,6 +154,7 @@ function drawFrame() {
 }
 
 function renderMarkers(ground, base) {
+    MCM8Players.retain(state.players);
     const overlay = $('markers');
     const previous = new Map([...overlay.children].map(button => [button.dataset.key,button]));
     const dimension = state.dimensions[state.dimension]?.id;
@@ -167,19 +168,12 @@ function renderMarkers(ground, base) {
         button.style.top = y + 'px';
         button.title = item.name;
         button.setAttribute('aria-label',item.name);
-        const skin = icon === 'player' && layers.has('heads') && item.skin;
+        const isPlayer=icon==='player';
+        if (isPlayer) MCM8Players.draw(ctx,item,x,y,state.zoom,state.angled ? state.camera : null,draw,layers.has('heads'));
         const name = state.zoom >= 2.4 ? item.name : '';
-        const content = [skin,icon,name].join('/');
-        if (button.dataset.content !== content) {
-            button.dataset.content = content;
-            button.replaceChildren();
-            if (skin) {
-                const head = document.createElement('span');
-                head.className = 'head';
-                head.style.backgroundImage = 'url("' + skin + '")';
-                head.style.backgroundPosition = '-18px -18px';
-                button.append(head);
-            } else button.append(icons[icon] || icons.landmark);
+        if (!isPlayer && button.dataset.content !== name) {
+            button.dataset.content = name;
+            button.replaceChildren(icons[icon] || icons.landmark);
             if (name) {
                 const label = document.createElement('span');
                 label.className = 'label';
@@ -187,14 +181,10 @@ function renderMarkers(ground, base) {
                 button.append(label);
             }
         }
-        if (icon==='player' && Number.isFinite(item.yaw)) {
-            button.classList.add('has-heading');
-            button.style.setProperty('--heading',state.camera.heading(item.yaw,state.angled)+'rad');
-        } else button.classList.remove('has-heading');
         button.onclick = handler;
         if (!button.isConnected) {
             button.dataset.key = key;
-            button.className = 'marker';
+            button.className = isPlayer ? 'marker player-target' : 'marker';
             overlay.append(button);
         }
     }
@@ -379,7 +369,14 @@ function jumpPlayer(player) {
     else move(player.x,player.z);
 }
 
+const updateJumpMenu=MCM8Players.jumpMenu($('jump-player'),player=>{
+    state.following=null;
+    jumpPlayer(player);
+    renderPlayers(true);
+});
+
 function renderPlayers(positions) {
+    updateJumpMenu(state.history ? [] : state.players);
     $('playerNotice').dataset.positions = String(positions);
     $('playerNotice').textContent = positions
         ? state.players.length ? '' : 'No players are currently visible.'
@@ -434,6 +431,7 @@ function historyMode(enabled) {
     terrainRequest?.abort();
     $('pinCard').hidden = true;
     state.history = enabled;
+    updateJumpMenu([]);
     state.following = null;
     state.players = [];
     state.terrain.clear();

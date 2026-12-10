@@ -1,13 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-09
+> 最后更新：2026-12-10
 
 ## MCM8 fork
 
-### Free camera in 0.3.17
+### Angled map controls in 0.3.18
 
-Both Angled viewers orbit continuously around the selected location and tilt from 20° to 75°. Shared links include both angles. An Orbit toggle, alternate drag for panning, two-finger zoom and keyboard camera controls work with the saved terrain endpoints from 0.3.16.
+Both viewers pan with left-drag and rotate or tilt with right-drag. The Touch orbit switch controls one-finger drag. Visible players' textured models follow their yaw at close zoom. At lower zoom, their faces appear above their names. The Angled camera tilts from 20° to 75°, and shared links include both angles.
 
 ### Rotatable terrain and cutout plants in 0.3.16
 

@@ -76,7 +76,7 @@ The existing `/map/dimensions`, `/map/players`, and `/map/tile/{dimension-index}
 
 ### Camera and vegetation
 
-In Angled view, drag sideways to orbit the current location and drag vertically to tilt between 20° and 75°. Turn **Orbit** off to pan with one finger, or use Shift-drag or right-drag to switch gestures temporarily. Two fingers pan and pinch to zoom. With the map focused, Shift + arrow keys adjust the camera in 5° steps. The turn buttons still rotate by 90°. Shared links preserve rotation and tilt. A gold arrow shows the horizontal facing direction of each visible player in both map styles. Hidden and logged-out players have no heading in the feed.
+In Angled view, left-drag pans and right-drag rotates or tilts the map. On a touchscreen, **Touch orbit** toggles between rotating and panning with one finger. Two fingers pan and pinch to zoom. With the map focused, Shift + arrow keys adjust the camera in 5° steps. The turn buttons still rotate by 90°. Shared links preserve rotation and tilt. Up close, the character model uses each visible player's skin and turns with them. At lower zoom levels, their face appears above their name.
 
 For version 0.3.16, rebuild the texture atlas to enable plant and crop geometry and directional side textures. The close-up renderer uses model-defined planes, biome tint, and saved growth stages. Supporting soil stays visible through cutout pixels. This covers modded plants using these block models. Custom code-rendered models can still use a representative texture.
 
