@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Optional claims providers in 0.3.22
+
+The map can share explicitly selected OPAC claims and label eligible AeroClaims craft. FTB public visibility still applies to FTB claims.
+
 ### Held-item poses in 0.3.21
 
 The renderer attaches held items to the animated wrist using third-person display transforms inherited from vanilla and modded item models.

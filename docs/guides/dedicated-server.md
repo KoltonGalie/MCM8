@@ -86,11 +86,11 @@ With MCM8 0.3.15 or newer, set the desired keys in `config/mcm8-web.properties` 
 
 | Setting | What viewers can see |
 | --- | --- |
-| `map.layers.claims=true` | FTB Chunks team-colored claimed chunks in the selected dimension. Dashed boundaries indicate force-loaded claims. Only teams with public claim visibility appear. Private and allies-only claims are filtered on the server. |
+| `map.layers.claims=true` | Claimed chunks in the selected dimension. FTB Chunks teams need public claim visibility. Open Parties and Claims adds claims for explicitly shared owners. Dashed boundaries mark chunks configured for force-loading. |
 | `map.layers.mobs=true` | Visible, loaded mobs, including modded mobs. The atlas supplies supported head icons or static Xaero resource-pack sprites. Other types have a category-colored dot and a close-up label. |
 | `map.layers.craft=true` | Create contraptions and Sable sublevels such as Create Aeronautics aircraft. Small craft show their upper block surfaces at their current world position and orientation. Large craft show a marker. |
 
-FTB Chunks, Create, and Sable are optional integrations. The map greys out unavailable layers. Each layer tile covers 256 × 256 blocks. Requests read existing claims, loaded entities, and loaded craft plots. They do not force-load chunks. Custom entity renderers, animated machine parts and detailed model silhouettes are outside the atlas format.
+FTB Chunks, Open Parties and Claims, AeroClaims, Create, and Sable are optional integrations. To share OPAC claims, set `map.layers.opac-public-owners` to a comma-separated list of approved claim-owner UUIDs. Set `map.layers.opac-public-server-claims=true` separately to publish server-owned OPAC claims. Both are empty or off by default. When publicly visible claims overlap, the map shows OPAC's claim. With both Claims and Moving structures selected, active AeroClaims craft owned by the configured UUIDs show a claim label. The map only labels loaded craft. These settings expose claim locations to anyone with access to the map. The map greys out unavailable layers. Each layer tile covers 256 × 256 blocks. Requests read existing claims, loaded entities, and loaded craft plots. They do not force-load chunks. Custom entity renderers, animated machine parts and detailed model silhouettes are outside the atlas format.
 
 ### Close-up block textures
 

@@ -53,6 +53,43 @@ final class MapCraft {
         }
     }
 
+    static final class AeroClaims {
+        private final MethodHandle shipId, find, owner, active, forced;
+        private final Set<UUID> publicOwners;
+        private boolean failed;
+
+        AeroClaims(Set<UUID> publicOwners) throws ReflectiveOperationException {
+            this.publicOwners=publicOwners;
+            String base="com.mapter.aeroclaims.";
+            var claim=type(base+"claim.Claim");
+            shipId=factory(type(base+"sublevel.SableShipUtils"),"getShipId",String.class,
+                    type("dev.ryanhcode.sable.companion.SubLevelAccess"));
+            find=factory(type(base+"claim.ClaimManager"),"getClaimByShipId",claim,ServerLevel.class,String.class);
+            owner=method(claim,"getOwner",UUID.class);
+            active=method(claim,"isActive",boolean.class);
+            forced=method(claim,"isForceloadTicketHeld",boolean.class);
+        }
+
+        String label(ServerLevel level,Object sub,String name) {
+            if (failed) return name;
+            try {
+                String id=(String)shipId.invoke(sub);
+                if (id==null || id.isBlank()) return name;
+                Object claim=find.invoke(level,id);
+                if (claim==null || !(boolean)active.invoke(claim) || !publicOwners.contains((UUID)owner.invoke(claim))) return name;
+                var title=name==null || name.isBlank()?"Moving structure":name;
+                return title.substring(0,Math.min(title.length(),39))+
+                        ((boolean)forced.invoke(claim)?" [Claimed, force-loaded]":" [Claimed]");
+            } catch (Throwable e) {
+                if (e instanceof VirtualMachineError fatal) throw fatal;
+                if (e instanceof ThreadDeath death) throw death;
+                dev.modreloader.ModReloader.LOGGER.warn("MCM8 AeroClaims map labels unavailable",e);
+                failed=true;
+                return name;
+            }
+        }
+    }
+
     static final class Sable {
         private final MethodHandle container,box,query,bounds,centerX,centerY,centerZ,maxX,maxY,maxZ,
                 pose,transform,plot,holders,chunk,name;
@@ -76,7 +113,7 @@ final class MapCraft {
             chunk=method(type(api+"sublevel.plot.PlotChunkHolder"),"getChunk",LevelChunk.class);
             name=method(sub,"getName",String.class);
         }
-        List<Craft> read(ServerLevel level,AABB area) throws Throwable {
+        List<Craft> read(ServerLevel level,AABB area,AeroClaims claims) throws Throwable {
             var result=new ArrayList<Craft>();
             Object c=container.invoke(level);
             if(c==null) return result;
@@ -99,7 +136,9 @@ final class MapCraft {
                         mesh.add(level,p,column.getBlockState(p));
                     }
                 }
-                result.add(mesh.finish((String)name.invoke(sub),center,v->(Vec3)transform.invoke(logical,v)));
+                String title=(String)name.invoke(sub);
+                if (claims!=null) title=claims.label(level,sub,title);
+                result.add(mesh.finish(title,center,v->(Vec3)transform.invoke(logical,v)));
                 if(result.size()==32) break;
             }
             return result;

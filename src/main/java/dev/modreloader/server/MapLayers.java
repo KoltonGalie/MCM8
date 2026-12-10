@@ -23,6 +23,8 @@ final class MapLayers {
     private final ArrayBlockingQueue<Request> pending=new ArrayBlockingQueue<>(4);
     private final boolean mobs;
     private volatile MapClaims claims;
+    private volatile MapOpacClaims opac;
+    private volatile MapCraft.AeroClaims aero;
     private volatile MapCraft.Sable sable;
     private volatile MapCraft.Create create;
 
@@ -30,6 +32,22 @@ final class MapLayers {
         mobs=enabled(options,"mobs");
         if(enabled(options,"claims") && installed("ftbchunks")) {
             try { claims=new MapClaims(); } catch(ReflectiveOperationException | LinkageError e){ failed("FTB Chunks",e); }
+        }
+        var owners=new HashSet<UUID>();
+        if (enabled(options,"claims")) {
+            for (String entry:options.getProperty("map.layers.opac-public-owners","").split(",")) {
+                if (entry.isBlank()) continue;
+                try {owners.add(UUID.fromString(entry.strip()));}
+                catch(IllegalArgumentException e){ModReloader.LOGGER.warn("Ignoring invalid map claim owner UUID");}
+            }
+            if (installed("openpartiesandclaims")) {
+                try {opac=new MapOpacClaims(owners,enabled(options,"opac-public-server-claims"));}
+                catch(ReflectiveOperationException | LinkageError e){failed("Open Parties and Claims",e);}
+            }
+            if (enabled(options,"craft") && installed("sable") && installed("aeroclaims") && !owners.isEmpty()) {
+                try {aero=new MapCraft.AeroClaims(Set.copyOf(owners));}
+                catch(ReflectiveOperationException | LinkageError e){failed("AeroClaims",e);}
+            }
         }
         if(enabled(options,"craft")) {
             if(installed("sable")) try { sable=new MapCraft.Sable(); } catch(ReflectiveOperationException | LinkageError e){ failed("Sable",e); }
@@ -43,11 +61,11 @@ final class MapLayers {
     private static void failed(String provider,Throwable error) {
         ModReloader.LOGGER.warn("MCM8 map layer unavailable for {}",provider,error);
     }
-    Map<String,Boolean> capabilities() {return Map.of("claims",claims!=null,"mobs",mobs,"craft",sable!=null||create!=null);}
+    Map<String,Boolean> capabilities() {return Map.of("claims",claims!=null||opac!=null||aero!=null,"mobs",mobs,"craft",sable!=null||create!=null);}
     Tile request(ResourceKey<Level> dimension,int x,int z,int mask) throws java.io.IOException {
         if (Math.abs((long)x)>117188 || Math.abs((long)z)>117188 || mask<1 || mask>7)
             throw new IllegalArgumentException("Invalid overlay tile");
-        int enabledMask=(claims!=null?1:0)|(mobs?2:0)|(sable!=null||create!=null?4:0);
+        int enabledMask=(claims!=null||opac!=null||aero!=null?1:0)|(mobs?2:0)|(sable!=null||create!=null?4:0);
         if ((mask&enabledMask)==0) return Tile.EMPTY;
         var result=new CompletableFuture<Tile>();
         var request=new Request(dimension,x,z,mask&enabledMask,result);
@@ -67,13 +85,19 @@ final class MapLayers {
         if(level==null)return Tile.EMPTY;
         int cx=r.x*16,cz=r.z*16;
         var area=new AABB(cx*16,level.getMinBuildHeight(),cz*16,(cx+16)*16,level.getMaxBuildHeight(),(cz+16)*16);
-        List<MapClaims.Claim> land=List.of();
-        if((r.mask&1)!=0 && claims!=null) try {land=claims.read(level,cx,cz);}
-        catch(Throwable e){rethrowFatal(e);claims=null;failed("FTB Chunks",e);}
+        var land=new LinkedHashMap<Long,MapClaims.Claim>();
+        if ((r.mask&1)!=0) {
+            if (claims!=null) try {
+                for (var claim:claims.read(level,cx,cz))
+                    land.put(net.minecraft.world.level.ChunkPos.asLong(claim.x(),claim.z()),claim);
+            } catch(Throwable e){rethrowFatal(e);claims=null;failed("FTB Chunks",e);}
+            if (opac!=null) try {opac.read(level,cx,cz,land);}
+            catch(Throwable e){rethrowFatal(e);opac=null;failed("Open Parties and Claims",e);}
+        }
         var liveMobs=new ArrayList<Marker>();
         var craft=new ArrayList<MapCraft.Craft>();
         boolean wantCraft=(r.mask&4)!=0;
-        if(wantCraft && sable!=null) try {craft.addAll(sable.read(level,area));}
+        if(wantCraft && sable!=null) try {craft.addAll(sable.read(level,area,(r.mask&1)!=0?aero:null));}
         catch(Throwable e){rethrowFatal(e);sable=null;failed("Sable",e);}
         if((r.mask&2)!=0 || (wantCraft && create!=null)) {
             var found=new ArrayList<Entity>();
@@ -90,7 +114,7 @@ final class MapLayers {
                 catch(Throwable ex){rethrowFatal(ex);create=null;failed("Create",ex);}
             }
         }
-        return new Tile(land,liveMobs,craft);
+        return new Tile(List.copyOf(land.values()),liveMobs,craft);
     }
     private static void rethrowFatal(Throwable t) {
         if(t instanceof VirtualMachineError e)throw e;

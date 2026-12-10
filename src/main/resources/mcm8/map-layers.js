@@ -2,7 +2,7 @@
 globalThis.MCM8Layers = (() => {
   const root=document.getElementById("live-map-layers");
   const bits={claims:1,mobs:2,craft:4};
-  const names={claims:"FTB claims",mobs:"Mobs",craft:"Moving structures"};
+  const names={claims:"Claims",mobs:"Mobs",craft:"Moving structures"};
   const status=root?.querySelector("small");
   let mask=0, last=null, signature="", drawn=[], controller, timer, next=0, generation=0;
   const pref=k=>"mcm8.map.layer."+k;
