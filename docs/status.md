@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Player activity and follow in 0.3.19
+
+The live map samples visible players every five ticks and supports cross-dimension follow, equipment and boating indicators, and terrain occlusion for close-up players and mobs. Browse supports operator upload of a catalog JAR independently of local installation.
+
 ### Angled map controls in 0.3.18
 
 Both viewers pan with left-drag and rotate or tilt with right-drag. The Touch orbit switch controls one-finger drag. Visible players' textured models follow their yaw at close zoom. At lower zoom, their faces appear above their names. The Angled camera tilts from 20° to 75°, and shared links include both angles.

@@ -86,6 +86,17 @@ globalThis.MCM8Layers = (() => {
     g.font="600 12px system-ui";g.strokeStyle="#15251e";g.lineWidth=3;g.strokeText(text,x,y);
     g.fillStyle="#fff";g.fillText(text,x,y);g.lineWidth=1;
   }
+  function mobs(dim) {
+    return mask&2 && signature.startsWith(dim+"/") ? drawn.flatMap(tile=>tile.mobs) : [];
+  }
+  function paintMob(g,v,m) {
+      const [x,y]=v.project(m.x,m.z,m.y);
+      if(x< -12 || y< -12 || x>v.width+12 || y>v.height+12) return;
+      if(v.zoom<3 || !globalThis.MCM8Textures?.mob(g,m.type,x,y,Math.min(20,8+v.zoom/2),v.redraw)) {
+        g.beginPath();g.arc(x,y,3.5,0,Math.PI*2);g.fillStyle=cssColor(m.color);g.fill();g.strokeStyle="#15251e";g.stroke();
+      }
+      if(v.zoom>=12) label(g,m.label,x+10,y-2);
+  }
   function render(g,v) {
     last=v;
     if(root) root.hidden=v.history || !root.querySelector("input");
@@ -117,16 +128,9 @@ globalThis.MCM8Layers = (() => {
       } else {g.fillStyle="#f4c873";g.fillRect(center[0]-4,center[1]-4,8,8);}
       label(g,c.name,center[0]+6,center[1]-4);
     }
-    for(const tile of drawn) for(const m of (mask&2 ? tile.mobs : [])) {
-      const [x,y]=v.project(m.x,m.z,m.y);
-      if(x< -12 || y< -12 || x>v.width+12 || y>v.height+12) continue;
-      if(v.zoom<3 || !globalThis.MCM8Textures?.mob(g,m.type,x,y,Math.min(20,8+v.zoom/2),v.redraw)) {
-        g.beginPath();g.arc(x,y,3.5,0,Math.PI*2);g.fillStyle=cssColor(m.color);g.fill();g.strokeStyle="#15251e";g.stroke();
-      }
-      if(v.zoom>=12) label(g,m.label,x+10,y-2);
-    }
+    if(!v.layeredMobs) for(const m of mobs(v.dim)) paintMob(g,v,m);
     g.restore();
   }
   document.addEventListener("visibilitychange",()=>{invalidate();});
-  return {render};
+  return {render,mobs,paintMob};
 })();

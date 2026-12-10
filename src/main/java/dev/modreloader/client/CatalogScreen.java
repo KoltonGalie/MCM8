@@ -245,7 +245,8 @@ final class CatalogScreen extends Screen {
             String label = restart ? "Restart now" : ready ? CatalogInstall.pendingButton(minecraft)
                     : retry ? "Review install" : missing ? (shared ? "Install for session" : "Install") : row.badge();
             boolean actionable = missing || retry || ready || restart;
-            int buttonWidth = shared && missing && !layout.wide() ? Math.min(154, (width - 5) / 2)
+            boolean upload = ClientUploads.available(minecraft);
+            int buttonWidth = ((shared && missing) || upload) && !layout.wide() ? Math.min(154, (width - 5) / 2)
                     : Math.min(width, 154);
             action(label, x, y, buttonWidth, actionable ? PRIMARY : SECONDARY,
                     restart ? DashboardIcon.RESTART : retry || ready ? DashboardIcon.POWER : missing ? DashboardIcon.DOWNLOAD : DashboardIcon.CHECK,
@@ -254,6 +255,16 @@ final class CatalogScreen extends Screen {
                         else if (ready) CatalogInstall.applyPending(minecraft, text -> report(text, false), text -> report(text, true));
                         else install(row, shared, true);
                     }).active = actionable && !working && !searching && !CatalogInstall.isBusy();
+            if (upload) {
+                action("Send to server", layout.wide() ? x : x + buttonWidth + 5,
+                        layout.wide() ? y - 24 : y, buttonWidth, SECONDARY, () -> {
+                            working = true;
+                            build();
+                            ClientUploads.send(minecraft,CatalogQueries.catalog(provider),row.id(),
+                                    text -> setMessage(Tab.BROWSE,text,false),
+                                    (text,failed) -> report(Tab.BROWSE,Component.literal(text),failed));
+                        }).active = !working && !searching;
+            }
             if (shared && missing) {
                 action("Stage for session", layout.wide() ? x : x + buttonWidth + 5,
                         layout.wide() ? y - 24 : y, buttonWidth, SECONDARY, DashboardIcon.CLOCK,
@@ -262,24 +273,15 @@ final class CatalogScreen extends Screen {
         } else if (row != null && tab == Tab.INSTALLED) {
             boolean actionable = !working && !LiveSwitch.isRuntime(row.id());
             boolean paused = LiveSwitch.isPaused(row.id());
-            boolean upload = ClientUploads.available(minecraft);
-            int slots = upload ? 4 : 3;
-            int column = Math.min(105,(width - 4 * (slots - 1)) / slots);
+            int column = Math.min(105,(width - 8) / 3);
             int actionWidth = layout.wide() ? width : column;
             action(paused ? "Turn on" : "Turn off", x, y, actionWidth, paused ? PRIMARY : SECONDARY,
                     DashboardIcon.POWER, () -> switchMod(row, paused ? LiveSwitch.Action.ON : LiveSwitch.Action.OFF))
                     .active = actionable;
-            action(upload && !layout.wide() ? "Updates" : "Check updates", layout.wide() ? x : x + column + 4,
+            action("Check updates", layout.wide() ? x : x + column + 4,
                     layout.wide() ? y - 24 : y, actionWidth, SECONDARY, () -> checkUpdate(row)).active = actionable;
             action("Uninstall", layout.wide() ? x : x + 2 * (column + 4), layout.wide() ? y - 48 : y,
                     actionWidth, SECONDARY, () -> uninstall(row)).active = actionable;
-            if (upload) action("Send to server",layout.wide() ? x : x + 3*(column+4),layout.wide() ? y-72 : y,
-                    actionWidth, SECONDARY, () -> {
-                        working = true;
-                        build();
-                        ClientUploads.send(minecraft,row.id(),text -> setMessage(Tab.INSTALLED,text,false),
-                                (text,failed) -> report(Tab.INSTALLED,Component.literal(text),failed));
-                    }).active = actionable;
         }
     }
 

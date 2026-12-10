@@ -87,7 +87,7 @@ require a manual restart. Install refuses to overwrite an existing mod build.
 
 ### Send an installed mod to a dedicated server
 
-Connect as an operator with MCM8 0.3.12 or newer on both ends. Open **H → Installed**, select a mod, and click **Send to server**. The server verifies the bytes and stages the JAR in its upload inbox. A level-four administrator can use `/mcm8pack uploads` to review filenames and hashes, then `/mcm8pack accept-upload <sha256>` to add a selected file to the server's mods directory. See the [server guide](docs/guides/dedicated-server.md) for limits and client pack publication.
+Connect as an operator with an MCM8 0.3.19 client and a compatible dedicated server. Open **H → Browse**, select a project, and click **Send to server** beside **Install**. The client downloads the selected release to a temporary file and verifies it before upload. The server verifies the bytes and stages the JAR in its upload inbox. A level-four administrator can use `/mcm8pack uploads` to review filenames and hashes, then `/mcm8pack accept-upload <sha256>` to add a selected file to the server's mods directory. See the [server guide](docs/guides/dedicated-server.md) for limits and client pack publication.
 
 ### Coordinate an Essential or LAN session
 

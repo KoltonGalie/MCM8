@@ -19,7 +19,9 @@ import java.util.*;
 import java.util.concurrent.*;
 
 final class MapWeb implements AutoCloseable {
-    private record Player(UUID id, String name, double x, double z, String dimension, String skin, float yaw) {}
+    private record Player(UUID id, String name, double x, double z, String dimension, String skin, float yaw, Activity activity) {}
+    private record Activity(double y, int cover, boolean swinging, boolean leftHanded, String mainHand,
+                            String offHand, List<String> armor, String boat, float boatYaw, int paddles) {}
     private record Live(int online, List<Player> players) {}
     private record OverviewKey(String dimension, int x, int z, int lod) {}
     private record Cached(long until, byte[] bytes) {}
@@ -83,17 +85,18 @@ final class MapWeb implements AutoCloseable {
 
     void tick(MinecraftServer server) {
         layers.tick(server);
-        if (server.getTickCount() % 10 != 0) return;
+        if (server.getTickCount() % 5 != 0) return;
         var place = landmarks;
-        if (place != null) place.spawn(server.overworld().getSharedSpawnPos());
+        if (place != null && server.getTickCount() % 10 == 0) place.spawn(server.overworld().getSharedSpawnPos());
         var online = server.getPlayerList().getPlayers();
         var visible = positions && place != null
-                ? online.stream().filter(player -> place.visible(player.getUUID())).map(MapWeb::snapshot).toList()
+                ? online.stream().filter(player -> place.visible(player.getUUID())).map(this::snapshot).toList()
                 : List.<Player>of();
         live = new Live(online.size(), visible);
     }
 
     void logout(UUID id) {
+        skins.remove(id);
         Live previous = live;
         live = new Live(Math.max(0, previous.online() - 1), previous.players().stream().filter(p -> !p.id().equals(id)).toList());
     }
@@ -231,10 +234,12 @@ final class MapWeb implements AutoCloseable {
         if (!positions || labels == null) return List.of();
         return live.players().stream().filter(player -> labels.visible(player.id()))
                 .map(player -> Map.<String, Object>of("name", player.name(), "x", player.x(), "z", player.z(),
-                        "dimension", player.dimension(), "skin", player.skin(), "yaw", player.yaw())).toList();
+                        "dimension", player.dimension(), "skin", player.skin(), "yaw", player.yaw(), "activity", player.activity())).toList();
     }
 
-    private static Player snapshot(ServerPlayer player) {
+    private final Map<UUID,String> skins = new HashMap<>();
+
+    private static String skin(ServerPlayer player) {
         String skin = "";
         var property = player.getGameProfile().getProperties().get("textures").stream().findFirst().orElse(null);
         if (property != null && property.value().length() < 16384) {
@@ -248,8 +253,29 @@ final class MapWeb implements AutoCloseable {
                 // Players without a usable skin use the bundled pixel face.
             }
         }
+        return skin;
+    }
+
+    private static String item(net.minecraft.world.item.ItemStack stack) {
+        return stack.isEmpty() ? "" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+    }
+
+    private Player snapshot(ServerPlayer player) {
+        var chunk = player.serverLevel().getChunkSource().getChunkNow(player.getBlockX() >> 4, player.getBlockZ() >> 4);
+        int cover = chunk == null ? 0 : Math.max(0, chunk.getHeight(
+                net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                player.getBlockX() & 15, player.getBlockZ() & 15) - (int)Math.floor(player.getEyeY()));
+        var boat = player.getVehicle() instanceof net.minecraft.world.entity.vehicle.Boat b ? b : null;
+        var armor = new ArrayList<String>(4);
+        for (var stack : player.getArmorSlots()) armor.add(item(stack));
+        var activity = new Activity(player.getY(), cover, player.swinging,
+                player.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT,
+                item(player.getMainHandItem()), item(player.getOffhandItem()), List.copyOf(armor),
+                boat == null ? "" : boat.getVariant().getName(), boat == null ? 0 : boat.getYRot(),
+                boat == null ? 0 : (boat.getPaddleState(0) ? 1 : 0) | (boat.getPaddleState(1) ? 2 : 0));
+        String skin = skins.computeIfAbsent(player.getUUID(), ignored -> skin(player));
         return new Player(player.getUUID(), player.getGameProfile().getName(), player.getX(), player.getZ(),
-                player.level().dimension().location().toString(), skin, net.minecraft.util.Mth.wrapDegrees(player.getYRot()));
+                player.level().dimension().location().toString(), skin, net.minecraft.util.Mth.wrapDegrees(player.getYRot()), activity);
     }
 
     private String dimension(String raw) {

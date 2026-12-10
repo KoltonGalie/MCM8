@@ -57,9 +57,9 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
 .marker.player-target{transform:translate(-50%,-67%);width:30px;height:38px;padding:0;background:none;box-shadow:none;border-color:transparent}
 .marker.player-target:focus-visible{outline:2px solid var(--accent)}}
 </style>
-<script src="face-textures.js?v=orbit2" defer></script>
-<script src="map-layers.js?v=1" defer></script>
-<script src="viewer.js?v=orbit2" defer></script>
+<script src="face-textures.js?v=activity1" defer></script>
+<script src="map-layers.js?v=2" defer></script>
+<script src="viewer.js?v=activity1" defer></script>
 </head>
 <body>
 <header>
@@ -69,7 +69,7 @@ dialog{color:inherit;background:var(--panel);border:1px solid var(--edge);border
   <fieldset id="rotation" aria-label="Rotate map" hidden><button id="orbit" type="button" aria-pressed="true">Touch orbit</button><button id="turnLeft" title="Rotate left" aria-label="Rotate left">↶</button><button id="turnRight" title="Rotate right" aria-label="Rotate right">↷</button></fieldset>
   <fieldset aria-label="Map mode"><button id="live" aria-pressed="true">Live</button><button id="history" aria-pressed="false">History</button></fieldset>
   <form id="locate"><input id="x" type="number" aria-label="Block X" required><input id="z" type="number" aria-label="Block Z" required><button>Go</button></form>
-  <select id="jump-player" aria-label="Jump to player" disabled><option value="">Jump to player</option></select>
+  <select id="jump-player" aria-label="Jump to player" disabled><option value="">Jump to player</option></select><small data-player-details hidden></small>
   <output id="online" aria-label="Online player count"></output>
 </header>
 <main>

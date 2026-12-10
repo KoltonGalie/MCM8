@@ -2843,3 +2843,7 @@ Both web viewers project exposed faces and cutout models using continuous bearin
 ### 2026-12-10 — Mouse controls and player navigation (0.3.18)
 
 Left-drag pans and right-drag rotates the Angled camera. Both viewers render nearby player models using the shared camera and skin renderer. The jump menu follows the visible player feed and can switch dimensions.
+
+### 2026-12-10 - Follow, activity and terrain occlusion (0.3.19)
+
+Dedicated Linux sampling fixture and browser regressions covered player equipment, covered terrain, cross-dimension following and boat activity. Operator catalog uploads moved to Browse.

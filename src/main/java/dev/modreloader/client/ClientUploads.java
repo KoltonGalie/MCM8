@@ -23,7 +23,7 @@ final class ClientUploads {
         final ClientPacketListener connection;
         final Consumer<String> progress;
         final BiConsumer<String, Boolean> done;
-        Path file;
+        Path file, workspace;
         int size, sent, percent = -1;
         long last = System.nanoTime();
         Transfer(ClientPacketListener connection,Consumer<String> progress,BiConsumer<String,Boolean> done) {
@@ -36,15 +36,20 @@ final class ClientUploads {
         return mc.player!=null && mc.player.hasPermissions(1) && mc.getSingleplayerServer()==null && net!=null
                 && net.hasChannel(ModUpload.Begin.TYPE) && net.hasChannel(ModUpload.Block.TYPE) && net.hasChannel(ModUpload.Reply.TYPE);
     }
-    static void send(Minecraft mc,String mod,Consumer<String> progress,BiConsumer<String,Boolean> done) {
+    static void send(Minecraft mc,dev.modreloader.catalog.ModCatalog catalog,String project,Consumer<String> progress,BiConsumer<String,Boolean> done) {
         if (!available(mc) || active!=null) { done.accept("Connect as an operator to a compatible server, then try again.",true);return; }
         var t=new Transfer(mc.getConnection(),progress,done);
         active=t;
-        Path instance=mc.gameDirectory.toPath();
-        progress.accept("Verifying the installed JAR…");
+        progress.accept("Downloading and verifying the server JAR…");
         IO.execute(() -> {
             try {
-                Path file=ModUninstall.installedSource(instance,mod);
+                var release=catalog.latestFile(project);
+                if (release.size()>ModUpload.MAX || !dev.modreloader.catalog.InstallFiles.isJarName(release.name()))
+                    throw new IOException("Unsupported server JAR name or size.");
+                t.workspace=Files.createTempDirectory("mcm8-upload-");
+                Path file=t.workspace.resolve(release.name());
+                t.file=file;
+                catalog.download(release,file);
                 long bytes=Files.size(file);
                 if (bytes<1 || bytes>ModUpload.MAX) throw new IOException("Upload limit is 128 MiB.");
                 var hash=MessageDigest.getInstance("SHA-256");
@@ -85,6 +90,15 @@ final class ClientUploads {
             finish(t,"The upload timed out or the connection closed. You can retry.",true);
     }
     private static void finish(Transfer t,String message,boolean error) {
-        if (active==t) { active=null;t.done.accept(message,error); }
+        if (active==t) {
+            active=null;
+            IO.execute(()->{
+                try {
+                    if (t.file!=null) Files.deleteIfExists(t.file);
+                    if (t.workspace!=null) Files.deleteIfExists(t.workspace);
+                } catch (IOException ignored) {}
+            });
+            t.done.accept(message,error);
+        }
     }
 }

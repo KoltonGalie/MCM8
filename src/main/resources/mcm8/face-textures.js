@@ -268,12 +268,19 @@ globalThis.MCM8Textures = (() => {
     g.drawImage(sprite("icon"+slot,0,[slot],0xffffff,1),x-width/2,y-width/2,width,width);
     return true;
   }
-  return {paint,top,mob};
+  function porous(key) {
+    if (!key) return false;
+    if (/leaves|glass|water|ice/.test(key)) return true;
+    if (!catalog) return false;
+    const id=layoutFor(key);
+    return !!catalog.planes?.[id] || !!catalog.heights?.[id];
+  }
+  return {paint,top,mob,porous};
 })();
 globalThis.MCM8Players = (() => {
   const skins=new Map();
   const flatCamera=MCM8Camera.pose(-45,45);
-  let fallback;
+  let fallback, plainSkin;
 
   function loadSkin(url,redraw) {
     if (!/^https:\/\/textures\.minecraft\.net\/texture\/[a-f0-9]{32,128}$/.test(url || "")) return null;
@@ -317,13 +324,20 @@ globalThis.MCM8Players = (() => {
     return fallback;
   }
 
-  function drawModel(g,skin,slim,yaw,px,py,zoom,camera) {
+  function drawModel(g,skin,slim,yaw,px,py,zoom,camera,activity={}) {
     const legacy=skin.height===32;
     const arm=slim ? 3 : 4;
-    const radians=yaw*Math.PI/180, cos=Math.cos(radians), sin=Math.sin(radians);
+    let radians=yaw*Math.PI/180, cos=Math.cos(radians), sin=Math.sin(radians);
+    const wave=Math.sin(performance.now()/145);
+    let armAngle=0, seated=0, material=null;
     const horizontal=Math.max(.9,Math.min(2.6,zoom*.044))*1.16, vertical=1.65;
     const faces=[];
     function point(x,y,z) {
+      if (armAngle) {
+        const dy=y-22, swing=Math.sin(armAngle), bend=Math.cos(armAngle);
+        y=22+dy*bend+z*swing; z=z*bend-dy*swing;
+      }
+      y+=seated;
       const wx=cos*x-sin*z, wz=sin*x+cos*z;
       const [u,v]=camera.project(wx,wz,y*vertical);
       return [px+u*horizontal,py+v*horizontal,camera.depth(wx,wz)+y*vertical*camera.heightDepth];
@@ -336,7 +350,7 @@ globalThis.MCM8Players = (() => {
         const [ax,ay]=origin, [ux,uy,ud]=right, [vx,vy,vd]=down;
         if ((ux-ax)*(vy-ay)-(uy-ay)*(vx-ax)<=0) return;
         faces.push({s,t,sw,sh,ax,ay,ux:(ux-ax)/sw,uy:(uy-ay)/sw,vx:(vx-ax)/sh,vy:(vy-ay)/sh,
-          depth:(ud+vd)/2,shade,flip});
+          depth:(ud+vd)/2,shade,flip,material});
       }
       face(u+d,v,w,d,a,b,e,"none",mirror);
       face(u+d,v+d,w,h,e,c,lowE,"none",mirror);
@@ -348,31 +362,95 @@ globalThis.MCM8Players = (() => {
       box(x,y,-2,w,h,4,u,v,0,mirror);
       if (!legacy) box(x,y,-2,w,h,4,outerU,outerV,.22);
     }
-    part(-4,0,4,12,0,16,0,32);
-    part(0,0,4,12,legacy?0:16,legacy?16:48,0,48,legacy);
-    part(-4-arm,12,arm,12,40,16,40,32);
+    function solid(color,x,y,z,w,h,d) {
+      material=color; box(x,y,z,w,h,d,0,0); material=null;
+    }
+    if (activity.boat) {
+      cos=Math.cos(activity.boatYaw*Math.PI/180); sin=Math.sin(activity.boatYaw*Math.PI/180);
+      solid("#98724a",-10,0,-13,20,2,26);
+      for (const side of [-1,1]) {
+        const edge=side<0 ? -11 : 9;
+        solid("#a38156",edge,1,-14,2,5,28);
+        const stroke=activity.paddles & (side<0 ? 1 : 2) ? 5*wave : 0;
+        solid("#765638",side*12-1,3,stroke-3,2,2,10);
+        solid("#bd9a68",side*13-2,2,stroke+5,4,2,6);
+      }
+      solid("#93704d",-10,1,12,20,5,2); solid("#93704d",-10,1,-14,20,5,2);
+      cos=Math.cos(radians);sin=Math.sin(radians);seated=-5;
+    }
+    if (!activity.boat) part(-4,0,4,12,0,16,0,32);
+    if (!activity.boat) part(0,0,4,12,legacy?0:16,legacy?16:48,0,48,legacy);
+    else { box(-4,10,-2,4,4,10,0,16); box(0,10,-2,4,4,10,legacy?0:16,legacy?16:48); }
+    function hand(left) {
+      const main=left===!!activity.leftHanded;
+      armAngle=activity.paddles ? .55+.3*wave : main && activity.swinging ? .85+.75*wave : 0;
+      const pos=left ? 4 : -4-arm;
+      part(pos,12,arm,12,left&&!legacy?32:40,left&&!legacy?48:16,left?48:40,left?48:32,left&&legacy);
+      const id=main ? activity.mainHand : activity.offHand;
+      if (id) {
+        const toolX=pos+arm/2-1;
+        solid("#745336",toolX,10,1,2,3,8);
+        if (id.endsWith("_pickaxe")) {
+          solid(gearColor(id),toolX-5,12,8,12,2,2);
+          solid(gearColor(id),toolX-5,10,8,2,2,2);
+          solid(gearColor(id),toolX+5,10,8,2,2,2);
+        }
+        else solid(gearColor(id),toolX-1,12,6,4,5,4);
+      }
+      armAngle=0;
+    }
+    hand(false);
     part(-4,12,8,12,16,16,16,32);
-    part(4,12,arm,12,legacy?40:32,legacy?16:48,48,48,legacy);
+    hand(true);
     box(-4,24,-4,8,8,8,0,0);
     box(-4,24,-4,8,8,8,32,0,.28);
+    const [boots,legs,chest,helmet]=activity.armor || [];
+    if (boots && !activity.boat) solid(gearColor(boots),-4.3,0,-2.4,8.6,4,5);
+    if (legs) solid(gearColor(legs),-4.3,activity.boat?10:5,-2.3,8.6,activity.boat?4:8,4.6);
+    if (chest) solid(gearColor(chest),-4.4,15,-2.4,8.8,9.2,4.8);
+    if (helmet) solid(gearColor(helmet),-4.5,29,-4.5,9,3.6,9);
     faces.sort((a,b)=>a.depth-b.depth);
     for (const f of faces) {
       g.save();
       g.transform(f.ux,f.uy,f.vx,f.vy,f.ax,f.ay);
       if (f.flip) {g.translate(f.sw,0);g.scale(-1,1);}
       g.filter=f.shade;
-      g.drawImage(skin,f.s,f.t,f.sw,f.sh,0,0,f.sw,f.sh);
+      if (f.material) {g.fillStyle=f.material;g.fillRect(0,0,f.sw,f.sh);}
+      else g.drawImage(skin,f.s,f.t,f.sw,f.sh,0,0,f.sw,f.sh);
       g.restore();
     }
   }
 
+  function gearColor(id) {
+    const colors={diamond:"#60d9cd",iron:"#b3bbc3",golden:"#e7be4f",netherite:"#58505c",leather:"#94623e",stone:"#8c8d87"};
+    return colors[id.split(":").pop().split("_")[0]] || "#919198";
+  }
+  let animation;
+  function animate(redraw) {
+    if (!animation && !document.hidden) animation=setTimeout(()=>{animation=0;redraw();},160);
+  }
+  const itemName=id=>id?.split(":").pop().replaceAll("_"," ");
+  function details(p) {
+    const a=p.activity;
+    if (!a) return "";
+    return [Number.isFinite(a.y) ? "Y "+Math.floor(a.y) : "",a.cover>1 ? a.cover+" below cover" : "",
+      a.boat ? (a.paddles ? "Rowing " : "Riding ")+a.boat+" boat" : "",
+      a.mainHand ? (a.swinging ? "Swinging " : "Holding ")+itemName(a.mainHand) : "",
+      a.offHand ? "Off hand: "+itemName(a.offHand) : "",...(a.armor || []).filter(Boolean).map(itemName)].filter(Boolean).join(" · ");
+  }
   function draw(g,player,px,py,zoom,camera,redraw,showSkin=true) {
     const skin=showSkin ? loadSkin(player.skin,redraw) : null;
     g.save();
     g.imageSmoothingEnabled=false;
-    if (skin && zoom>=12) {
+    if ((skin || player.activity) && zoom>=12 && showSkin) {
+      if (!skin && !plainSkin) {
+        plainSkin=document.createElement("canvas");plainSkin.width=64;plainSkin.height=32;
+        const p=plainSkin.getContext("2d");p.fillStyle="#526e7d";p.fillRect(0,16,64,16);
+        for (const dx of [0,8,16,24]) p.drawImage(defaultFace(),dx,8);
+      }
       const yaw=Number.isFinite(player.yaw) ? player.yaw : 0;
-      drawModel(g,skin,skins.get(player.skin).slim,yaw,px,py,zoom,camera || flatCamera);
+      drawModel(g,skin || plainSkin,skins.get(player.skin)?.slim,yaw,px,py,zoom,camera || flatCamera,player.activity);
+      if (player.activity?.swinging || player.activity?.paddles) animate(redraw);
     } else if (showSkin) {
       if (skin) {
         g.drawImage(skin,8,8,8,8,px-10,py-20,20,20);
@@ -386,27 +464,93 @@ globalThis.MCM8Players = (() => {
     g.strokeStyle="#17201c"; g.lineJoin="round"; g.lineWidth=3; g.fillStyle="#ffec9d";
     g.strokeText(player.name,px,py+4);
     g.fillText(player.name,px,py+4);
+    if (player.activity?.cover>1 && (!camera || zoom<12)) {
+      const depth='↓ Y '+Math.floor(player.activity.y);g.strokeText(depth,px,py+19);g.fillText(depth,px,py+19);
+    }
     g.restore();
   }
   function jumpMenu(select,jump) {
-    let latest=[];
-    let names=[];
+    let latest=new Map();
+    let names=[], active=null;
     select.addEventListener("change",()=>{
-      const player=latest.find(item=>item.name===select.value);
+      const value=select.value;
       select.value="";
-      if (player) jump(player);
+      if (value==="stop:") {jump(null,false);return;}
+      const follow=value.startsWith("follow:");
+      const player=latest.get(follow ? value.slice(7) : value);
+      if (player) jump(player,follow);
     });
-    return players=>{
-      latest=players.filter(player=>typeof player.name==="string" &&
-        Number.isFinite(player.x) && Number.isFinite(player.z));
-      const next=latest.map(player=>player.name).sort((a,b)=>a.localeCompare(b));
-      if (next.length!==names.length || next.some((name,i)=>name!==names[i])) {
+    return (players,following=null)=>{
+      latest=new Map(players.filter(player=>typeof player.name==="string" &&
+        Number.isFinite(player.x) && Number.isFinite(player.z)).map(player=>[player.name,player]));
+      const next=[...latest.keys()].sort((a,b)=>a.localeCompare(b));
+      if (active!==following || next.length!==names.length || next.some((name,i)=>name!==names[i])) {
         names=next;
-        select.replaceChildren(new Option("Jump to player",""),...names.map(name=>new Option(name,name)));
+        active=following;
+        const group=(title,prefix)=>{
+          const list=document.createElement("optgroup"); list.label=title;
+          list.append(...names.map(name=>new Option(name,prefix+name)));
+          return list;
+        };
+        select.replaceChildren(new Option(active ? "Following "+active : "Jump to player",""));
+        if (active) select.add(new Option("Stop following","stop:"));
+        if (names.length) select.append(group("Jump to",""),group("Follow","follow:"));
       }
       select.disabled=!names.length;
+      for (const option of select.options) {
+        const name=option.value.replace(/^follow:/, '');
+        const member=latest.get(name);
+        if (member) option.title=details(member);
+      }
+      const target=latest.get(following);
+      const status=select.parentNode.querySelector('[data-player-details]');
+      if (status) {const value=target ? details(target) : '';status.textContent=value;status.hidden=!value;}
     };
   }
 
-  return {draw,retain,jumpMenu};
+  // Walk column boundaries along the orthographic sightline. The exposed-block
+  // stream distinguishes a cave opening from the solid rock and roof around it.
+  function behindTerrain(actor,camera,columnAt) {
+    const dx=camera.dx,dz=camera.dz,dy=(camera.xy*dx+camera.zy*dz)/camera.rise;
+    function blocked(height,side) {
+      const x=actor.x+side*dz,z=actor.z-side*dx,y=actor.y+height;
+      let cx=Math.floor(x),cz=Math.floor(z),t=0;
+      for (let i=0;i<80;i++) {
+        const tx=dx ? (cx+(dx>0?1:0)-x)/dx : Infinity;
+        const tz=dz ? (cz+(dz>0?1:0)-z)/dz : Infinity;
+        const end=Math.min(tx,tz);
+        const c=columnAt(cx,cz);
+        if (!c) return false;
+        const low=y+t*dy, high=y+end*dy;
+        const blocks=c.blocks;
+        if (!blocks) {
+          if (low<(c.height ?? c.y)-.01) return true;
+        } else for (let n=0;n<blocks.length;n+=4) {
+          const top=blocks[n];
+          if (top<=low+.01 || top-1>=high-.01) continue;
+          if (!MCM8Textures.porous(blocks[n+3])) return true;
+        }
+        if (tx<=tz) cx+=Math.sign(dx);
+        if (tz<=tx) cz+=Math.sign(dz);
+        t=end;
+      }
+      return false;
+    }
+    return blocked(1.7,0) && blocked(.8,.22) && blocked(.8,-.22) && blocked(.1,0);
+  }
+  function actors(entries,camera,columnAt) {
+    const columns=new Map();
+    for (const entry of entries) {
+      if (behindTerrain(entry,camera,columnAt)) continue;
+      const key=Math.floor(entry.x)+","+Math.floor(entry.z);
+      if (!columns.has(key)) columns.set(key,[]);
+      columns.get(key).push(entry);
+    }
+    for (const group of columns.values()) group.sort((a,b)=>a.y-b.y);
+    return {at:(x,z)=>columns.size ? columns.get(x+","+z) : null};
+  }
+  function paintUntil(group,height) {
+    while (group?.length && group[0].y<height) group.shift().paint();
+  }
+  return {draw,retain,jumpMenu,details,actors,paintUntil};
 })();

@@ -126,6 +126,10 @@ public final class ModCatalog {
         return version;
     }
 
+    public File latestFile(String project) throws IOException, InterruptedException {
+        return file(project, "");
+    }
+
     public List<File> resolve(String project) throws IOException, InterruptedException {
         Map<String, File> files = new LinkedHashMap<>();
         resolve(new Dependency(project, ""), files, new HashSet<>());

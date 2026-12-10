@@ -110,7 +110,21 @@ function drawFrame() {
     const ground = (x,z) => lookup(Math.floor(x / step) * step, Math.floor(z / step) * step)?.y;
     const base = ground(state.x,state.z) ?? fallbackBase;
     const size = step * state.zoom;
+    const layered=state.angled && state.zoom>=12 && !state.history && step===1;
+    const view3d={zoom:state.zoom,width:w,height:h,redraw:draw,project:(x,z,y)=>project(x,z,y-base)};
+    const entries=[];
+    if (layered) {
+        for (const p of state.players) {
+            if (!layers.has('player') || p.dimension!==state.dimensions[state.dimension]?.id || !Number.isFinite(p.activity?.y)) continue;
+            const y=p.activity.y-1;
+            entries.push({x:p.x,z:p.z,y,paint:()=>MCM8Players.draw(ctx,p,...project(p.x,p.z,y-base),state.zoom,camera,draw,layers.has('heads'))});
+        }
+        for (const m of globalThis.MCM8Layers?.mobs?.(state.dimension) || [])
+            entries.push({x:m.x,z:m.z,y:m.y-1,paint:()=>MCM8Layers.paintMob(ctx,view3d,{...m,y:m.y-1})});
+    }
+    const actors=MCM8Players.actors(entries,camera,lookup);
     for (const cell of ordered) {
+        const group=actors.at(cell.x,cell.z);
         const {x,z,y,rgb} = cell, east = lookup(x+step,z)?.y ?? y, south = lookup(x,z+step)?.y ?? y;
         const west = lookup(x - step,z)?.y ?? y, north = lookup(x,z - step)?.y ?? y;
         const light = Math.max(.78, Math.min(1.20, 1 + (west - east + north - south) / (22 * step)));
@@ -127,18 +141,23 @@ function drawFrame() {
         }
         if (cell.blocks) {
             for (let i = cell.blocks.length - 4; i >= 0; i -= 4) {
+                MCM8Players.paintUntil(group,cell.blocks[i]);
                 const by=cell.blocks[i]-base, flags=cell.blocks[i+1], color=cell.blocks[i+2];
                 const [px,py]=project(x,z,by), lightAt=by===top ? light : 1;
                 if (MCM8Textures.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,camera,lightAt,draw)) continue;
                 const wall=state.zoom*camera.rise;
                 camera.solid(ctx,flags,px,py,size,wall,wall,shade(color,lightAt),shade(color,.70),shade(color,.83));
             }
+            MCM8Players.paintUntil(group,Infinity);
             continue;
         }
+        // Surface-only data cannot expose a cavern underneath this column.
+        while(group?.length && group[0].y<y-.01) group.shift();
         const rise=state.zoom*camera.rise;
         const xWall=rise*(y-(camera.dx>0 ? east : west)), zWall=rise*(y-(camera.dz>0 ? south : north));
         camera.solid(ctx,MCM8Camera.allFaces,...a,size,xWall,zWall,shade(rgb,light),shade(rgb,.70*light),shade(rgb,.83*light));
         if (highlight) camera.solid(ctx,1,...a,size,0,0,highlight);
+        MCM8Players.paintUntil(group,Infinity);
     }
     if (older) {
         for (const {x,z,y} of older.values()) {
@@ -147,29 +166,31 @@ function drawFrame() {
             face([project(x,z,before),project(x+step,z,before),project(x+step,z+step,before),project(x,z+step,before)],'#aa7dc8ac');
         }
     }
-    globalThis.MCM8Layers?.render(ctx,{dim:state.dimension,history:state.history,zoom:state.zoom,width:w,height:h,
+    globalThis.MCM8Layers?.render(ctx,{dim:state.dimension,history:state.history,layeredMobs:layered,zoom:state.zoom,width:w,height:h,
         corners:[[0,0],[w,0],[w,h],[0,h]].map(([x,y])=>unproject(x,y)),ground,
         project:(x,z,y)=>project(x,z,(y ?? base)-base),redraw:draw});
-    renderMarkers(ground,base);
+    renderMarkers(ground,base,layered);
 }
 
-function renderMarkers(ground, base) {
+function renderMarkers(ground,base,layered) {
     MCM8Players.retain(state.players);
     const overlay = $('markers');
     const previous = new Map([...overlay.children].map(button => [button.dataset.key,button]));
     const dimension = state.dimensions[state.dimension]?.id;
     function marker(item, icon, handler) {
-        const [x,y] = project(item.x,item.z,(ground(item.x,item.z) ?? base) - base + 1);
+        const inTerrain=layered && icon==='player' && Number.isFinite(item.activity?.y);
+        const elevation=inTerrain ? item.activity.y-1 : (ground(item.x,item.z) ?? base)+1;
+        const [x,y] = project(item.x,item.z,elevation-base);
         if (x < 0 || x > canvas.clientWidth || y < 0 || y > canvas.clientHeight) return;
         const key = icon === 'player' ? 'player:'+item.name : 'pin:'+item.id;
         const button = previous.get(key) || document.createElement('button');
         previous.delete(key);
         button.style.left = x + 'px';
         button.style.top = y + 'px';
-        button.title = item.name;
+        button.title = [item.name,MCM8Players.details(item)].filter(Boolean).join(' · ');
         button.setAttribute('aria-label',item.name);
         const isPlayer=icon==='player';
-        if (isPlayer) MCM8Players.draw(ctx,item,x,y,state.zoom,state.angled ? state.camera : null,draw,layers.has('heads'));
+        if (isPlayer && !inTerrain) MCM8Players.draw(ctx,item,x,y,state.zoom,state.angled ? state.camera : null,draw,layers.has('heads'));
         const name = state.zoom >= 2.4 ? item.name : '';
         if (!isPlayer && button.dataset.content !== name) {
             button.dataset.content = name;
@@ -369,14 +390,14 @@ function jumpPlayer(player) {
     else move(player.x,player.z);
 }
 
-const updateJumpMenu=MCM8Players.jumpMenu($('jump-player'),player=>{
-    state.following=null;
-    jumpPlayer(player);
+const updateJumpMenu=MCM8Players.jumpMenu($('jump-player'),(player,follow)=>{
+    state.following=follow ? player.name : null;
+    if (player) jumpPlayer(player);
     renderPlayers(true);
 });
 
 function renderPlayers(positions) {
-    updateJumpMenu(state.history ? [] : state.players);
+    updateJumpMenu(state.history ? [] : state.players,state.following);
     $('playerNotice').dataset.positions = String(positions);
     $('playerNotice').textContent = positions
         ? state.players.length ? '' : 'No players are currently visible.'
@@ -401,25 +422,29 @@ function renderPlayers(positions) {
     }));
 }
 
+let lastCount=null, nextCount=0;
 async function updatePlayers() {
-    if (playersBusy || document.hidden) return;
+    if (playersBusy || state.history || document.hidden) return;
     playersBusy = true;
     try {
         const signal = AbortSignal.timeout(2500);
-        const [count,players] = await Promise.all([fetchJson('online',signal,false),fetchJson('players',signal,false)]);
+        const refreshCount=Date.now()>=nextCount;
+        const [count,players] = await Promise.all([refreshCount ? fetchJson('online',signal,false) : lastCount,fetchJson('players',signal,false)]);
+        if (refreshCount) {lastCount=count;nextCount=Date.now()+3000;}
         $('online').value = count ? count.online+' online' : '';
-        const next = state.history ? [] : players || [];
+        const next = state.history || document.hidden || count?.positions===false ? [] : players || [];
         const changed = JSON.stringify(next) !== JSON.stringify(state.players);
         state.players = next;
         const followed = state.players.find(p => p.name === state.following);
         if (!followed) state.following = null;
-        else if (Math.abs(followed.x-state.x) > .4 || Math.abs(followed.z-state.z) > .4
+        else if (followed.x!==state.x || followed.z!==state.z
             || followed.dimension !== state.dimensions[state.dimension]?.id) jumpPlayer(followed);
         if (changed || $('playerNotice').dataset.positions !== String(Boolean(count?.positions))) {
             renderPlayers(Boolean(count?.positions));
             draw();
         }
     } catch {
+        state.following=null;
         state.players = [];
         renderPlayers(false);
         draw();
@@ -683,7 +708,7 @@ async function boot() {
     choose(dimension,linked('x'),linked('z'));
     metadata();
     updatePlayers();
-    setInterval(updatePlayers,1000);
+    setInterval(updatePlayers,500);
     setInterval(() => {
         if (!document.hidden && !pointers.size && !playback) { if (!state.history) metadata(); refresh(); }
     },12000);
