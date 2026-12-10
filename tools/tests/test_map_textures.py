@@ -83,7 +83,13 @@ class MapTextureTest(unittest.TestCase):
             mod.writestr(root+"blockstates/base.json", '{"variants":{"":{"model":"toolbox:block/base"}}}')
             mod.writestr(root+"models/block/base.json", '{"textures":{"particle":"toolbox:block/base"}}')
             mod.writestr(root+"textures/block/base.png", png("gray"))
-            mod.writestr(root+"models/item/template.json", '{"textures":{"layer0":"#blade"}}')
+            mod.writestr(root+"models/item/template.json", json.dumps({
+                "textures":{"layer0":"#blade"}, "display":{
+                    "thirdperson_righthand":{"rotation":[7,21,35]},
+                    "thirdperson_lefthand":{"rotation":[7,-12,-22]}}}))
+            mod.writestr(root+"models/item/short_cutter.json", json.dumps({
+                "parent":"toolbox:item/template",
+                "display":{"thirdperson_righthand":{"translation":[0,1,2]}}}))
             mod.writestr(root+"models/item/cutter.json",
                          '{"parent":"toolbox:item/template","textures":{"blade":"toolbox:item/metal"}}')
             mod.writestr(root+"textures/item/metal.png", png("red"))
@@ -103,6 +109,11 @@ class MapTextureTest(unittest.TestCase):
         self.assertEqual(len(slots),8)
         for i,slot in enumerate(slots):
             self.assertEqual(pixel(slot,5,7), (16*(i%4)+5,16*(i//4)+7,200,255))
+        poses = [index["poses"][i] for i in index["handPoses"]["toolbox:cutter"]]
+        self.assertEqual([p[:3] for p in poses], [[7,21,35],[7,-12,-22]])
+        right,left = index["handPoses"]["toolbox:short_cutter"]
+        self.assertEqual(right,left)
+        self.assertEqual(index["poses"][right][3:6],[0,1,2])
         item, = index["items"]["toolbox:cutter"]
         self.assertEqual(pixel(item,7,9), (17,23,42,128))
 

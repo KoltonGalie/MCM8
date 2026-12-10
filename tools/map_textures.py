@@ -129,11 +129,17 @@ def bake_assets(archives):
             obj = document(location(identifier, "models", "json"))
             chain.append(obj)
             identifier = obj.get("parent")
-        textures, elements = {}, []
+        textures, elements, hands = {}, [], {}
         for obj in reversed(chain):
             textures.update(obj.get("textures", {}))
             elements = obj.get("elements", elements)
-        return textures, elements
+            display = obj.get("display", {})
+            if isinstance(display,dict):
+                right = display.get("thirdperson_righthand")
+                for hand, value in (("right",right), ("left",display.get("thirdperson_lefthand",right))):
+                    if isinstance(value,dict):
+                        hands[hand] = value
+        return textures, elements, hands
 
     sprites, pixels = [], {}
     @lru_cache(maxsize=16384)
@@ -185,7 +191,7 @@ def bake_assets(archives):
 
     layouts, recipes, planes, heights = [], {}, {}, {}
     def layout(variant, block):
-        textures,elements=model(variant.get("model",""))
+        textures,elements,_=model(variant.get("model",""))
         x,y=variant.get("x",0),variant.get("y",0)
         faces={d:[] for d in ("up","east","south","west","north")}
         quads = []
@@ -338,7 +344,8 @@ def bake_assets(archives):
             icons[":".join(match.groups())]=pixels[raw]
     if not sprites:raise ValueError("No usable block models and textures in the selected archives")
     # Preserve the worn armor UV layout as eight 16px tiles per 64x32 sheet.
-    armor, items = {}, {}
+    armor, items, hand_poses = {}, {}, {}
+    poses = {}
     for name in sorted(files):
         sheet = re.fullmatch(r"assets/([\w.-]+)/textures/(models/armor/[\w./-]+)\.png", name)
         if sheet:
@@ -352,7 +359,22 @@ def bake_assets(archives):
         item = re.fullmatch(r"assets/([\w.-]+)/models/item/([\w./-]+)\.json", name)
         if item:
             key = item[1]+":"+item[2]
-            textures, _ = model(item[1]+":item/"+item[2])
+            textures, _, hands = model(item[1]+":item/"+item[2])
+            if hands:
+                pair = []
+                for hand in ("right","left"):
+                    transform = hands.get(hand,{})
+                    components = []
+                    for field, default, limit in (("rotation",0,None), ("translation",0,80),
+                                                  ("scale",1,4), ("right_rotation",0,None)):
+                        vector = transform.get(field,[default]*3)
+                        if not (isinstance(vector,list) and len(vector)==3 and
+                                all(type(v) in (int,float) and math.isfinite(v) for v in vector)):
+                            vector = [default]*3
+                        components.extend(max(-limit,min(limit,v)) if limit else v for v in vector)
+                    pose = tuple(components)
+                    pair.append(poses.setdefault(pose,len(poses)))
+                hand_poses[key] = pair
             layers = []
             for i in range(5):
                 texture = textures.get("layer"+str(i))
@@ -373,7 +395,7 @@ def bake_assets(archives):
     output=io.BytesIO();atlas.save(output,format="PNG")
     png=output.getvalue()
     file="texture-atlas-"+hashlib.sha256(png).hexdigest()+".png"
-    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"planes":planes,"heights":heights,"icons":icons,"armor":armor,"items":items},png
+    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"planes":planes,"heights":heights,"icons":icons,"armor":armor,"items":items,"handPoses":hand_poses,"poses":[list(p) for p in poses]},png
 
 
 def publish(path, contents):

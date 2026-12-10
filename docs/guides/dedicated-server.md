@@ -105,6 +105,8 @@ Use `--mods-dir /path/to/instance/mods` to index enabled mod JARs and their decl
 
 The 0.3.20 atlas builder also indexes standard worn armor sheets and layered item sprites. Supply the mod JARs and resource packs for those items when generating the atlas. A 0.3.20 server reports the material texture paths for each armor slot. The viewer can also resolve conventional equipment on a 0.3.19 server. Custom entity-rendered items, dyes, trims and enchantment effects have limited or missing visuals.
 
+Rebuild the texture index with 0.3.21 or newer to use item model third-person hand rotations, offsets and scale in the viewer. Both hands inherit display settings from the item model and its parents, including mod and resource-pack overrides. Custom code-rendered poses and active-use animations can differ from Minecraft.
+
 The atlas samples pixel art at 16×16 per face. Supported block-state variants choose face artwork and orientation, including horizontal log ends. Biome tint applies to the layers marked for tinting. Animated blocks use a still frame. Partial models can use their own representative texture. Unresolved multipart or custom models keep their existing map rendering. Wide zoom and archive playback use their existing terrain data.
 
 ### Landmarks and player labels

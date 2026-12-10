@@ -300,7 +300,16 @@ globalThis.MCM8Textures = (() => {
     if (!faces || faces.some(face=>!face.length)) return null;
     return faces.map((face,i)=>sprite(id,i,face,0xffffff,1));
   }
-  return {paint,top,mob,porous,equipment,heldBlock};
+  function handPose(key,left,block) {
+    const i=catalog?.handPoses?.[key]?.[left?1:0];
+    const pose=catalog?.poses?.[i];
+    if (pose?.length===12 && pose.every(Number.isFinite)) return pose;
+    if (catalog?.handPoses) return [0,0,0, 0,0,0, 1,1,1, 0,0,0];
+    // Conventional display presets for texture indexes built before 0.3.21.
+    return block ? [75,45,0, 0,2.5,0, .375,.375,.375, 0,0,0]
+                 : [0,0,0, 0,3,1, .55,.55,.55, 0,0,0];
+  }
+  return {paint,top,mob,porous,equipment,heldBlock,handPose};
 })();
 globalThis.MCM8Players = (() => {
   const skins=new Map();
@@ -367,10 +376,10 @@ globalThis.MCM8Players = (() => {
       const [u,v]=camera.project(wx,wz,y*vertical);
       return [px+u*horizontal,py+v*horizontal,camera.depth(wx,wz)+y*vertical*camera.heightDepth];
     }
-    function box(x,y,z,w,h,d,u,v,layer=0,mirror=false) {
+    function box(x,y,z,w,h,d,u,v,layer=0,mirror=false,project=point) {
       const x0=x-layer, x1=x+w+layer, y0=y-layer, y1=y+h+layer, z0=z-layer, z1=z+d+layer;
-      const a=point(x0,y1,z0), b=point(x1,y1,z0), c=point(x1,y1,z1), e=point(x0,y1,z1);
-      const lowA=point(x0,y0,z0), lowB=point(x1,y0,z0), lowC=point(x1,y0,z1), lowE=point(x0,y0,z1);
+      const a=project(x0,y1,z0), b=project(x1,y1,z0), c=project(x1,y1,z1), e=project(x0,y1,z1);
+      const lowA=project(x0,y0,z0), lowB=project(x1,y0,z0), lowC=project(x1,y0,z1), lowE=project(x0,y0,z1);
       function face(dir,s,t,sw,sh,origin,right,down,shade,flip=false) {
         const [ax,ay]=origin, [ux,uy,ud]=right, [vx,vy,vd]=down;
         if ((ux-ax)*(vy-ay)-(uy-ay)*(vx-ax)<=0) return;
@@ -378,6 +387,7 @@ globalThis.MCM8Players = (() => {
           depth:(ud+vd)/2,shade,flip,material,fabric:blockFaces?.[dir] || fabric,tile:!!blockFaces});
       }
       face(0,u+d,v,w,d,a,b,e,"none",mirror);
+      if (blockFaces) face(0,0,0,w,d,lowE,lowC,lowA,"brightness(.7)");
       face(2,u+d,v+d,w,h,e,c,lowE,"none",mirror);
       face(4,u+2*d+w,v+d,w,h,b,a,lowB,"brightness(.84)",mirror);
       face(1,mirror ? u : u+d+w,v+d,d,h,c,b,lowC,"brightness(.77)",mirror);
@@ -416,18 +426,34 @@ globalThis.MCM8Players = (() => {
       }
       fabric=skin;
     }
-    function held(id,x) {
+    function held(id,x,left) {
       const image=MCM8Textures.equipment("items",id,redraw);
-      if (!image) {
-        blockFaces=MCM8Textures.heldBlock(id);
-        if (blockFaces) box(x-3,9,0,6,6,6,0,0);
+      blockFaces=image ? null : MCM8Textures.heldBlock(id);
+      if (!image && !blockFaces) return;
+      const pose=MCM8Textures.handPose(id,left,!!blockFaces), sign=left?-1:1;
+      // Minecraft applies T * Rxyz * S * rightRotation about the item model center.
+      function rotation(i) {
+        const angles=pose.slice(i,i+3).map((v,j)=>v*(j?sign:1)*Math.PI/180);
+        const [sx,sy,sz]=angles.map(Math.sin),[cx,cy,cz]=angles.map(Math.cos);
+        return (x,y,z)=>{
+          const a=cz*x-sz*y,b=sz*x+cz*y,c=cy*z-sy*a;
+          return [cy*a+sy*z,cx*b-sx*c,sx*b+cx*c];
+        };
+      }
+      const rotate=rotation(0), rightRotate=rotation(9);
+      function modelPoint(u,v,w) {
+        const [a,b,c]=rightRotate(u,v,w);
+        const [i,j,k]=rotate(a*pose[6],b*pose[7],c*pose[8]);
+        // ItemInHandLayer's wrist basis, converted to map coordinates (Y up, Z forward).
+        return point(x-i-sign*pose[3],12+k+pose[5],2+j+pose[4]);
+      }
+      if (blockFaces) {
+        box(-8,-8,-8,16,16,16,0,0,0,false,modelPoint);
         blockFaces=null;
         return;
       }
-      // Thin two-sided sprite, with the lower-left handle at the palm.
-      // The stacked slices also expose the item's pixel edge when seen end-on.
       for (const offset of [-.5,0,.5]) {
-        const corner=(u,v)=>point(x+offset+(u-4)*.23,12+(v-12)*.86,2+(u-4)*.92);
+        const corner=(u,v)=>modelPoint(u-8,8-v,offset);
         const a=corner(0,0),b=corner(16,0),d=corner(0,16);
         faces.push({s:0,t:0,sw:16,sh:16,ax:a[0],ay:a[1],ux:(b[0]-a[0])/16,uy:(b[1]-a[1])/16,
           vx:(d[0]-a[0])/16,vy:(d[1]-a[1])/16,depth:(b[2]+d[2])/2,shade:"none",fabric:image});
@@ -438,12 +464,12 @@ globalThis.MCM8Players = (() => {
     else { box(-4,10,-2,4,4,10,0,16); box(0,10,-2,4,4,10,legacy?0:16,legacy?16:48); }
     function hand(left) {
       const main=left===!!activity.leftHanded;
-      armAngle=activity.paddles ? .55+.3*wave : main && activity.swinging ? .85+.75*wave : 0;
+      const id=main ? activity.mainHand : activity.offHand;
+      armAngle=activity.paddles ? .55+.3*wave : main && activity.swinging ? .85+.75*wave : id ? Math.PI/10 : 0;
       const pos=left ? 4 : -4-arm;
       part(pos,12,arm,12,left&&!legacy?32:40,left&&!legacy?48:16,left?48:40,left?48:32,left&&legacy);
       wear(2,pos-(slim ? .5 : 0),12,-2,4,12,4,40,16,1,left);
-      const id=main ? activity.mainHand : activity.offHand;
-      if (id) held(id,pos+arm/2);
+      if (id) held(id,pos+arm/2,left);
       armAngle=0;
     }
     hand(false);

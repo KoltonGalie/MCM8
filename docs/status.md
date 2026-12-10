@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Held-item poses in 0.3.21
+
+The renderer attaches held items to the animated wrist using third-person display transforms inherited from vanilla and modded item models.
+
 ### Textured player equipment in 0.3.20
 
 Close-up map characters wear atlas-backed armor and carry textured items. Gear is visual only. Terrain occludes bodies while visible players' names remain readable.

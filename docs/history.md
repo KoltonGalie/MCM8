@@ -2849,3 +2849,5 @@ Left-drag pans and right-drag rotates the Angled camera. Both viewers render nea
 Dedicated Linux sampling fixture and browser regressions covered player equipment, covered terrain, cross-dimension following and boat activity. Operator catalog uploads moved to Browse.
 
 - **0.3.20** — Added textured equipment and a separate name-label pass. Checked four camera bearings with real game textures, modded asset inheritance and cave occlusion.
+
+- **0.3.21** — Indexed third-person item display transforms and verified held-tool placement against the wrist transform in both hands.
