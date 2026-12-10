@@ -12,7 +12,8 @@ public final class PackTransaction {
     private static final Set<String> CONFIG_TYPES = Set.of("json", "json5", "toml", "cfg", "txt",
             "png", "jpg", "jpeg", "ogg", "webp");
     private static final Set<String> DEFAULT_CONFIGS = Set.of("config/discordrpc.toml", "config/discordrpc.json",
-            "config/simple-rpc/simple-rpc.toml", "config/sdrp-common.json5");
+            "config/simple-rpc/simple-rpc.toml", "config/sdrp-common.json5",
+            PackManifest.FTB_CHUNKS_CONFIG, PackManifest.DIORAMA_CONFIG);
     public record Owned(String id, String target, String sha256) {}
     public record State(String server, String revision, List<Owned> files, boolean trusted, boolean optional) {
         public static State empty() { return new State("", "", List.of(), false, false); }
@@ -193,7 +194,7 @@ public final class PackTransaction {
         String extension = dot < 0 ? "" : target.substring(dot + 1).toLowerCase(Locale.ROOT);
         boolean fancyMenu = target.startsWith("config/fancymenu/");
         boolean fancyIcon = target.startsWith("config/fancymenu/assets/") && extension.equals("icns");
-        if (!CONFIG_TYPES.contains(extension) && !fancyIcon) return false;
+        if (!CONFIG_TYPES.contains(extension) && !fancyIcon && !PackManifest.FTB_CHUNKS_CONFIG.equals(target)) return false;
         for (String segment : target.toLowerCase(Locale.ROOT).split("/")) {
             if (segment.matches(".*(token|secret|credential|password|account|launcher|auth).*")) return false;
         }

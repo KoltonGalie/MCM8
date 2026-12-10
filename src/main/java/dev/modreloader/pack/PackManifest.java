@@ -13,6 +13,8 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
     public static final long MAX_BATCH = 1024L * 1024 * 1024;
     public static final long MAX_MOD_SIZE = 128L * 1024 * 1024;
     public static final long MAX_CONFIG_SIZE = 8L * 1024 * 1024;
+    static final String DIORAMA_CONFIG = "diorama/config.json";
+    static final String FTB_CHUNKS_CONFIG = "config/ftbchunks-client.snbt";
     private static final Gson JSON = new Gson();
     private static final Set<String> CDNS = Set.of("cdn.modrinth.com", "edge.forgecdn.net",
             "mediafilez.forgecdn.net", "media.forgecdn.net");
@@ -41,7 +43,7 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                         || file.version != null && (file.version.length() > 100 || file.version.chars().anyMatch(Character::isISOControl))
                         || file.size <= 0 || file.size > MAX_MOD_SIZE)
                     throw new IOException("Invalid or duplicate pack file.");
-                if (file.config() ? !file.target.startsWith("config/") || file.size > MAX_CONFIG_SIZE
+                if (file.config() ? (!file.target.startsWith("config/") && !DIORAMA_CONFIG.equals(file.target)) || file.size > MAX_CONFIG_SIZE
                         : !file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar"))
                     throw new IOException("Invalid target for " + file.id);
                 https(file.url);

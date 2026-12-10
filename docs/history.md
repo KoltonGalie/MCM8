@@ -2853,3 +2853,5 @@ Dedicated Linux sampling fixture and browser regressions covered player equipmen
 - **0.3.21** — Indexed third-person item display transforms and verified held-tool placement against the wrist transform in both hands.
 
 - **0.3.22** — Added optional OPAC claims and AeroClaims craft labels with an owner allowlist. Verified OPAC claim output, its force-load flag and server claim hiding across a restart on an isolated dedicated server.
+
+- **0.3.23** — Added the two exact managed minimap config targets and verified adjacent settings and data paths remain rejected.

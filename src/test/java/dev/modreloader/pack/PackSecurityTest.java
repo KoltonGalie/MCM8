@@ -62,16 +62,16 @@ class PackSecurityTest {
         String url = "https://minecraft.example/file";
         for (String path : List.of("config/fancymenu/customization/goofy_sux_title.txt",
                 "config/fancymenu/assets/goofy_sux/window.icns", "config/simple-rpc/simple-rpc.toml",
-                "config/sdrp-common.json5")) {
+                "config/sdrp-common.json5", "config/ftbchunks-client.snbt", "diorama/config.json")) {
             var file = entry("config", path, url, digest, 3);
             assertEquals(List.of(file), tx.changes(manifest(file), ORIGIN, false));
         }
         for (String path : List.of("config/simple-rpc/server-entries.toml", "config/fancymenu/options.icns",
-                "config/random/launcher-settings.json", "config/mcm8-sync-allowlist.txt")) {
+                "config/random/launcher-settings.json", "config/mcm8-sync-allowlist.txt", "config/ftbchunks-world.snbt")) {
             var file = entry("config", path, url, digest, 3);
             assertThrows(IOException.class, () -> tx.changes(manifest(file), ORIGIN, false));
         }
-        for (String path : List.of("options.txt", "servers.dat", "shaderpacks/personal.zip", "resourcepacks/personal.zip"))
+        for (String path : List.of("options.txt", "servers.dat", "shaderpacks/personal.zip", "resourcepacks/personal.zip", "diorama/waypoints.json"))
             assertThrows(IOException.class, () -> manifest(entry("config", path, url, digest, 3)));
     }
 

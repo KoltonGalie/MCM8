@@ -149,3 +149,5 @@ The private timeline endpoint adds a `daily` array. Each entry includes the UTC 
 The map stores its cache, landmarks, visibility preferences, and history under `<world>/mcm8-map/`. Include this directory when backing up the world. Daily indexes are verified and published atomically before redundant terrain revisions are deleted. The regenerable live cache is separate from the history storage cap. The recorder sees the most recent saved state at scan time, so edits made and reverted between saves or scans can be absent. Time or space limits can leave gaps. The viewer shows when a period or area has no retained data.
 
 See the [Linux admin panel prompt](admin-panel-prompt.md) for building a separate operations UI around the mod.
+
+MCM8 0.3.23 accepts two exact client-map settings paths for approved packs: `config/ftbchunks-client.snbt` and `diorama/config.json`. The normal consent and local-file conflict rules apply. Include only settings you intend to share. Waypoints and map caches remain local.
