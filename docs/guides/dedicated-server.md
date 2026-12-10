@@ -153,3 +153,11 @@ The map stores its cache, landmarks, visibility preferences, and history under `
 See the [Linux admin panel prompt](admin-panel-prompt.md) for building a separate operations UI around the mod.
 
 MCM8 0.3.23 accepts two exact client-map settings paths for approved packs: `config/ftbchunks-client.snbt` and `diorama/config.json`. The normal consent and local-file conflict rules apply. Include only settings you intend to share. Waypoints and map caches remain local.
+
+### First-install client preferences and visual packs
+
+MCM8 0.3.25 supports `default` entries for `config/iris.properties` and `options.txt`. Iris settings are seeded only when absent on the first sync. The options preset merges only keybinds and resource-pack selections on first sync, leaving unrelated settings intact. Set `enableShaders=false` and leave `shaderPack` empty for a fresh install with shaders off.
+
+Use `asset` entries for ZIP files directly inside `shaderpacks/` or `resourcepacks/`. Supply exact versions, SHA-256 hashes and approved HTTPS downloads. Assets can be used at the player's discretion. Updates preserve existing copies and do not reinstall an asset the player removed. Distribute only files you have permission to share, or link to an approved official source. For Euphoria Patcher, distribute the official base shader and let the patcher build the variants locally.
+
+Use `config` for admin-managed settings like the FTB Chunks or Diorama minimap. If an update would replace locally changed minimap settings, MCM8 asks for approval and backs up the previous file. Existing clients need 0.3.25 before joining via a manifest with the new kinds. The private staging manifest can use these kinds directly. The legacy admin import panel still needs corresponding support.

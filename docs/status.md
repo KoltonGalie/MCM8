@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Visual defaults in 0.3.25
+
+Pack sync can seed visual assets and player defaults while preserving later player settings. Conflicting minimap config replacements require consent and keep a backup.
+
 ### Responsive saved terrain in 0.3.24
 
 Close-zoom viewers check for changed regions. Bounded save requests bring placement and break events to the map while the server has tick headroom.

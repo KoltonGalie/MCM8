@@ -73,22 +73,26 @@ public final class PackJoin {
                 boolean optional = sameServer && state.optional();
                 List<PackManifest.Entry> changed = tx.changes(manifest, endpoint, optional);
                 boolean requiresRelaunch = PackTransaction.requiresRelaunch(state, manifest, optional, changed);
+                boolean mapConflict = tx.hasLocalMapConflict(changed, state);
                 boolean freshMatch = changed.isEmpty() && state.files().isEmpty()
                         && manifest.files().stream().noneMatch(PackManifest.Entry::optional);
                 if (freshMatch && !tx.matches(state, endpoint.toString(), manifest, optional)) {
                     tx.setState(new PackTransaction.State(endpoint.toString(), manifest.revision(),
-                            List.of(), sameServer && state.trusted(), optional));
+                            List.of(), sameServer && state.trusted(), optional,
+                            java.util.stream.Stream.concat(state.initialized().stream(), manifest.files().stream()
+                                .filter(PackManifest.Entry::initial).map(e -> e.target().toLowerCase(java.util.Locale.ROOT)))
+                                .distinct().toList()));
                 }
                 mc.execute(() -> {
                     if (mc.screen != screen) return;
                     if (!requiresRelaunch && (tx.matches(state, endpoint.toString(), manifest, optional)
                             || freshMatch)) {
                         connect(parent, mc, address, data, quickPlay);
-                    } else if (sameServer && state.trusted()) {
-                        install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional);
+                    } else if (sameServer && state.trusted() && !mapConflict) {
+                        install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional, false);
                     } else {
-                        mc.setScreen(new PackConsent(parent, data.ip, manifest, state.files(), (trust, extras) ->
-                                install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, trust, extras)));
+                        mc.setScreen(new PackConsent(parent, data.ip, manifest, state.files(), mapConflict, optional, (trust, extras) ->
+                                install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, trust, extras, mapConflict)));
                     }
                 });
             } catch (IOException | RuntimeException failure) {
@@ -102,7 +106,7 @@ public final class PackJoin {
         try {
             var tx = new PackTransaction(mc.gameDirectory.toPath());
             var state = tx.state();
-            tx.setState(new PackTransaction.State(state.server(), state.revision(), state.files(), false, state.optional()));
+            tx.setState(new PackTransaction.State(state.server(), state.revision(), state.files(), false, state.optional(), state.initialized()));
             return true;
         } catch (IOException failure) {
             error(mc, mc.screen, failure.getMessage());
@@ -112,7 +116,7 @@ public final class PackJoin {
 
     private static void install(Minecraft mc, Screen parent, ServerAddress address, ServerData data,
                                 boolean quickPlay, URI endpoint, PackManifest manifest, PackTransaction tx,
-                                boolean trusted, boolean optional) {
+                                boolean trusted, boolean optional, boolean approveMapReplacement) {
         var screen = new Status(parent, "Preparing server pack…");
         screen.installing = true;
         mc.setScreen(screen);
@@ -120,8 +124,8 @@ public final class PackJoin {
             try {
                 var changed = tx.changes(manifest, endpoint, optional);
                 boolean restart = PackTransaction.requiresRelaunch(tx.state(), manifest, optional, changed);
-                tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, entry -> {
-                    if (entry.config()) return;
+                tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, approveMapReplacement, entry -> {
+                    if (entry.config() || entry.asset()) return;
                     var installed = ModList.get().getModFileById(entry.id());
                     if (installed != null) {
                         try {

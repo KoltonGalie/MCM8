@@ -21,7 +21,10 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
 
     public record Entry(String id, String kind, String target, String url, String sha256, long size, String version) {
         public boolean optional() { return "recommended".equals(kind); }
-        public boolean config() { return "config".equals(kind); }
+        public boolean config() { return "config".equals(kind) || "default".equals(kind); }
+        public boolean optionDefaults() { return "default".equals(kind) && "options.txt".equals(target); }
+        public boolean asset() { return "asset".equals(kind); }
+        public boolean initial() { return asset() || "default".equals(kind); }
     }
 
     public static PackManifest parse(byte[] bytes) throws IOException {
@@ -37,14 +40,22 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
             long total = 0;
             for (var file : pack.files) {
                 if (file == null || file.id == null || !file.id.matches("[a-z0-9_.-]{1,100}") || !ids.add(file.id)
-                        || file.kind == null || !Set.of("required", "recommended", "client", "config").contains(file.kind)
+                        || file.kind == null || !Set.of("required", "recommended", "client", "config", "default", "asset").contains(file.kind)
                         || file.target == null || !validPath(file.target) || !targets.add(file.target.toLowerCase(Locale.ROOT))
                         || file.sha256 == null || !file.sha256.matches("[a-f0-9]{64}")
                         || file.version != null && (file.version.length() > 100 || file.version.chars().anyMatch(Character::isISOControl))
                         || file.size <= 0 || file.size > MAX_MOD_SIZE)
                     throw new IOException("Invalid or duplicate pack file.");
-                if (file.config() ? (!file.target.startsWith("config/") && !DIORAMA_CONFIG.equals(file.target)) || file.size > MAX_CONFIG_SIZE
-                        : !file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar"))
+                boolean validTarget = switch (file.kind()) {
+                    case "default" -> file.size <= MAX_CONFIG_SIZE && Set.of("config/iris.properties",
+                            "options.txt").contains(file.target());
+                    case "config" -> file.size <= MAX_CONFIG_SIZE
+                            && ((file.target.startsWith("config/") && !file.target.equals("config/iris.properties"))
+                                || DIORAMA_CONFIG.equals(file.target));
+                    case "asset" -> file.target.matches("(shaderpacks|resourcepacks)/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.zip");
+                    default -> file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar");
+                };
+                if (!validTarget)
                     throw new IOException("Invalid target for " + file.id);
                 https(file.url);
                 total += file.size;

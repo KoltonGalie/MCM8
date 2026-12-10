@@ -2857,3 +2857,5 @@ Dedicated Linux sampling fixture and browser regressions covered player equipmen
 - **0.3.23** — Added the two exact managed minimap config targets and verified adjacent settings and data paths remain rejected.
 
 - **0.3.24** — Added bounded saves for edited chunks and close-view checks for changed region files. Verified placed and broken terrain through a dedicated-server fixture and a browser refresh test.
+
+- **0.3.25** — Added first-install visual defaults, approved shader and resource pack ZIPs, and a consented replacement for conflicting minimap configs. Verified the private 287-file staging transaction and preference preservation on a later revision.

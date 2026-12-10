@@ -160,6 +160,31 @@ class PackSecurityTest {
         }
     }
 
+    @Test
+    void defaultsNeverOverwritePlayerChoicesAndDeletedAssetsStayDeleted(@TempDir Path root) throws IOException {
+        var tx = new PackTransaction(root);
+        String iris = "config/iris.properties", shader = "shaderpacks/Example.zip";
+        var def = entry("default", iris, ORIGIN + "/iris", "0".repeat(64), 20);
+        var asset = entry("asset", shader, ORIGIN + "/shader", "1".repeat(64), 100);
+        assertEquals(List.of(def), tx.changes(manifest(def), ORIGIN, false));
+        assertEquals(List.of(asset), tx.changes(manifest(asset), ORIGIN, false));
+        Files.createDirectories(root.resolve("config"));
+        Files.writeString(root.resolve(iris), "enableShaders=true");
+        assertTrue(tx.changes(manifest(def), ORIGIN, false).isEmpty());
+        tx.setState(new PackTransaction.State(ORIGIN.toString(), "previous", List.of(), true, false,
+                List.of(shader.toLowerCase(java.util.Locale.ROOT))));
+        Files.delete(root.resolve(iris));
+        assertTrue(tx.changes(manifest(def), ORIGIN, false).isEmpty());
+        assertTrue(tx.changes(manifest(asset), ORIGIN, false).isEmpty());
+        assertFalse(PackTransaction.requiresRelaunch(tx.state(), manifest(asset), false, List.of()));
+        assertThrows(IOException.class, () -> manifest(entry("asset", "mods/Example.zip", ORIGIN + "/file", "0".repeat(64), 8)));
+        assertThrows(IOException.class, () -> manifest(entry("config", iris, ORIGIN + "/file", "0".repeat(64), 8)));
+        assertThrows(IOException.class, () -> manifest(entry("config", "options.txt", ORIGIN + "/file", "0".repeat(64), 8)));
+        assertEquals(List.of("gamma:0.5", "key_key.jump:key.keyboard.j", "resourcePacks:[\"vanilla\"]"),
+                PackTransaction.mergeOptionDefaults(List.of("gamma:0.5", "key_key.jump:key.keyboard.space"),
+                        List.of("gamma:1.0", "key_key.jump:key.keyboard.j", "resourcePacks:[\"vanilla\"]")));
+    }
+
     private static String readDiagnostic(Path path) {
         try { return Files.readString(path); }
         catch (IOException failure) { return failure.getMessage(); }

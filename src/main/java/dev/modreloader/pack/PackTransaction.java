@@ -15,7 +15,14 @@ public final class PackTransaction {
             "config/simple-rpc/simple-rpc.toml", "config/sdrp-common.json5",
             PackManifest.FTB_CHUNKS_CONFIG, PackManifest.DIORAMA_CONFIG);
     public record Owned(String id, String target, String sha256) {}
-    public record State(String server, String revision, List<Owned> files, boolean trusted, boolean optional) {
+    public record State(String server, String revision, List<Owned> files, boolean trusted, boolean optional,
+                        List<String> initialized) {
+        public State {
+            initialized = initialized == null ? List.of() : List.copyOf(initialized);
+        }
+        public State(String server, String revision, List<Owned> files, boolean trusted, boolean optional) {
+            this(server, revision, files, trusted, optional, List.of());
+        }
         public static State empty() { return new State("", "", List.of(), false, false); }
     }
     private record Change(String target, String previous, String next) {}
@@ -43,9 +50,17 @@ public final class PackTransaction {
     public List<PackManifest.Entry> changes(PackManifest pack, URI source, boolean includeOptional)
             throws IOException {
         List<PackManifest.Entry> out = new ArrayList<>();
+        var current = state();
+        var initialized = new HashSet<>(current.initialized());
         for (var entry : pack.files()) {
             pack.source(entry, source);
             if (!includeOptional && entry.optional()) continue;
+            if (entry.initial()) {
+                if ((!entry.config() || current.revision().isBlank())
+                        && !initialized.contains(entry.target().toLowerCase(Locale.ROOT))
+                        && (entry.optionDefaults() || !Files.exists(safe(entry.target()), LinkOption.NOFOLLOW_LINKS))) out.add(entry);
+                continue;
+            }
             if (entry.config() && !configAllowed(entry.target()))
                 throw new IOException("Allow this config locally before syncing: " + entry.target());
             Path path = safe(entry.target());
@@ -64,15 +79,36 @@ public final class PackTransaction {
         if (state.files().isEmpty()) return false;
         Set<Owned> selected = new HashSet<>();
         for (var entry : pack.files()) {
-            if (optional || !entry.optional()) selected.add(new Owned(entry.id(), entry.target(), entry.sha256()));
+            if (!entry.initial() && (optional || !entry.optional())) selected.add(new Owned(entry.id(), entry.target(), entry.sha256()));
         }
         // Missing old entries represent removals or replacements even if no download is due.
         if (!selected.containsAll(state.files())) return true;
         return !state.revision().equals(pack.revision()) && selected.size() != state.files().size();
     }
 
+    private static boolean mapSettings(PackManifest.Entry entry) {
+        return "config".equals(entry.kind()) && (PackManifest.DIORAMA_CONFIG.equals(entry.target())
+                || PackManifest.FTB_CHUNKS_CONFIG.equals(entry.target()));
+    }
+
+    public boolean hasLocalMapConflict(List<PackManifest.Entry> changes, State previous) throws IOException {
+        for (var entry : changes) {
+            if (!mapSettings(entry)) continue;
+            String digest = hash(safe(entry.target()));
+            if (digest != null && previous.files().stream().noneMatch(old -> old.id().equals(entry.id())
+                    && old.target().equals(entry.target()) && old.sha256().equals(digest))) return true;
+        }
+        return false;
+    }
+
     public void apply(String server, PackManifest manifest, URI source, boolean trust, boolean optional,
                       Consumer<PackManifest.Entry> check, Consumer<String> progress) throws IOException {
+        apply(server, manifest, source, trust, optional, false, check, progress);
+    }
+
+    public void apply(String server, PackManifest manifest, URI source, boolean trust, boolean optional,
+                      boolean replaceLocalMapSettings, Consumer<PackManifest.Entry> check,
+                      Consumer<String> progress) throws IOException {
         State previous = state();
         if (!previous.server().isBlank() && !previous.server().equals(server) && !previous.files().isEmpty())
             throw new IOException("A different server manages files in this instance.");
@@ -83,9 +119,10 @@ public final class PackTransaction {
         for (var entry : changed) {
             check.accept(entry);
             Path target = safe(entry.target());
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !entry.optionDefaults()) {
                 Owned old = owned.get(entry.id());
-                if (old == null || !safe(old.target()).equals(target) || !old.sha256().equals(hash(target)))
+                if (!(replaceLocalMapSettings && mapSettings(entry))
+                        && (old == null || !safe(old.target()).equals(target) || !old.sha256().equals(hash(target))))
                     throw new IOException("Conflicts with an unmanaged or locally changed file: " + entry.target());
             }
         }
@@ -101,7 +138,7 @@ public final class PackTransaction {
         }
         for (var entry : chosen) {
             Owned old = owned.get(entry.id());
-            if (changed.contains(entry) || old != null && safe(old.target()).equals(safe(entry.target())))
+            if (!entry.initial() && (changed.contains(entry) || old != null && safe(old.target()).equals(safe(entry.target()))))
                 installed.add(new Owned(entry.id(), entry.target(), entry.sha256()));
             if (changed.contains(entry)) actions.add(new Change(entry.target(), hash(safe(entry.target())), entry.sha256()));
         }
@@ -121,15 +158,31 @@ public final class PackTransaction {
                 PackHttp.download(manifest.source(entry, source), entry, temporary);
                 if (!entry.config()) {
                     try (var zip = new java.util.zip.ZipFile(temporary.toFile())) {
-                        if (!zip.entries().hasMoreElements()) throw new IOException("Empty mod archive.");
+                        if (!zip.entries().hasMoreElements()) throw new IOException("Empty pack archive.");
                         if (zip.size() > 100000 || zip.stream().anyMatch(content -> {
                             String name = content.getName();
                             return name.startsWith("/") || name.contains("\\") || name.contains(":")
                                     || java.util.Arrays.asList(name.split("/")).contains("..");
-                        })) throw new IOException("Mod archive has unsafe entries: " + entry.target());
+                        })) throw new IOException("Pack archive has unsafe entries: " + entry.target());
                     }
                 }
                 replace(temporary, staged(entry.sha256()));
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+        }
+        for (int i = 0; i < actions.size(); i++) {
+            var action = actions.get(i);
+            if (!"options.txt".equals(action.target())) continue;
+            if (action.next() == null) throw new IOException("Cannot remove player options.");
+            var existing = action.previous() == null ? List.<String>of() : Files.readAllLines(backup(action.previous()));
+            var defaults = Files.readAllLines(staged(action.next()));
+            Path temporary = Files.createTempFile(work, "options-", ".part");
+            try {
+                Files.write(temporary, mergeOptionDefaults(existing, defaults));
+                String digest = hash(temporary);
+                replace(temporary, staged(digest));
+                actions.set(i, new Change(action.target(), action.previous(), digest));
             } finally {
                 Files.deleteIfExists(temporary);
             }
@@ -142,11 +195,44 @@ public final class PackTransaction {
                 if (action.next() == null) Files.delete(target);
                 else copyAtomic(staged(action.next()), target);
             }
-            setState(new State(server, manifest.revision(), installed, trust, optional));
+            var initialized = new LinkedHashSet<>(previous.initialized());
+            chosen.stream().filter(PackManifest.Entry::initial)
+                    .forEach(entry -> initialized.add(entry.target().toLowerCase(Locale.ROOT)));
+            setState(new State(server, manifest.revision(), installed, trust, optional, List.copyOf(initialized)));
         } catch (IOException | RuntimeException failure) {
             try { rollback(); } catch (IOException undo) { failure.addSuppressed(undo); }
             throw failure;
         }
+    }
+
+    static List<String> mergeOptionDefaults(List<String> existing, List<String> defaults) throws IOException {
+        Map<String,String> selected = new LinkedHashMap<>();
+        for (String line : defaults) {
+            int split = line.indexOf(':');
+            if (split < 1) continue;
+            String key = line.substring(0, split);
+            String value = line.substring(split + 1);
+            if (key.matches("key_[A-Za-z0-9_.-]+") &&
+                    value.matches("key\\.(keyboard|mouse)\\.[a-z0-9_.-]+(?::[A-Z_]+)?")) selected.put(key, line);
+            if ("resourcePacks".equals(key) || "incompatibleResourcePacks".equals(key)) {
+                String[] packs;
+                try { packs = JSON.fromJson(value, String[].class); }
+                catch (com.google.gson.JsonParseException e) { throw new IOException("Invalid default resource pack list", e); }
+                if (packs == null || Arrays.stream(packs).anyMatch(name ->
+                        name == null || name.length() > 200 || name.contains("..") || name.contains("\\")
+                        || name.chars().anyMatch(Character::isISOControl)))
+                    throw new IOException("Invalid default resource pack name");
+                selected.put(key, key + ":" + JSON.toJson(packs));
+            }
+        }
+        var result = new ArrayList<String>();
+        for (String old : existing) {
+            int split = old.indexOf(':');
+            String key = split < 0 ? "" : old.substring(0, split);
+            result.add(selected.containsKey(key) ? selected.remove(key) : old);
+        }
+        result.addAll(selected.values());
+        return result;
     }
 
     public void rollback() throws IOException {
