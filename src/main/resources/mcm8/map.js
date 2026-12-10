@@ -191,6 +191,7 @@ function renderMarkers(ground,base,layered) {
         button.setAttribute('aria-label',item.name);
         const isPlayer=icon==='player';
         if (isPlayer && !inTerrain) MCM8Players.draw(ctx,item,x,y,state.zoom,state.angled ? state.camera : null,draw,layers.has('heads'));
+        if (isPlayer) MCM8Players.nameTag(ctx,item,x,y,state.zoom,state.angled ? state.camera : null);
         const name = state.zoom >= 2.4 ? item.name : '';
         if (!isPlayer && button.dataset.content !== name) {
             button.dataset.content = name;

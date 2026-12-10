@@ -275,7 +275,32 @@ globalThis.MCM8Textures = (() => {
     const id=layoutFor(key);
     return !!catalog.planes?.[id] || !!catalog.heights?.[id];
   }
-  return {paint,top,mob,porous};
+  const equipmentCache=new Map();
+  function equipment(kind,key,redraw) {
+    if (!catalog) {if (!loading && Date.now()>=retry) load(redraw);return null;}
+    const layers=catalog[kind]?.[key];
+    if (!Array.isArray(layers) || !layers.length) return null;
+    const id=kind+"/"+key;
+    if (equipmentCache.has(id)) return equipmentCache.get(id);
+    const sheet=kind==="armor";
+    if ((sheet && layers.length!==8) || layers.some(n=>!Number.isInteger(n) || n<1 || n>slots)) return null;
+    const image=document.createElement("canvas");
+    image.width=sheet?64:16;image.height=sheet?32:16;
+    const g=image.getContext("2d");
+    layers.forEach((slot,i)=>g.drawImage(sprite("gear"+slot,0,[slot],0xffffff,1),
+      sheet?(i%4)*16:0,sheet?(i>>2)*16:0));
+    if (equipmentCache.size>=128) equipmentCache.delete(equipmentCache.keys().next().value);
+    equipmentCache.set(id,image);
+    return image;
+  }
+  function heldBlock(key) {
+    const variants=catalog?.blocks?.[key];
+    if (!variants) return null;
+    const id=variants[""] ?? Object.values(variants)[0], faces=catalog.layouts[id];
+    if (!faces || faces.some(face=>!face.length)) return null;
+    return faces.map((face,i)=>sprite(id,i,face,0xffffff,1));
+  }
+  return {paint,top,mob,porous,equipment,heldBlock};
 })();
 globalThis.MCM8Players = (() => {
   const skins=new Map();
@@ -324,13 +349,13 @@ globalThis.MCM8Players = (() => {
     return fallback;
   }
 
-  function drawModel(g,skin,slim,yaw,px,py,zoom,camera,activity={}) {
+  function drawModel(g,skin,slim,yaw,px,py,zoom,camera,redraw,activity={}) {
     const legacy=skin.height===32;
     const arm=slim ? 3 : 4;
     let radians=yaw*Math.PI/180, cos=Math.cos(radians), sin=Math.sin(radians);
     const wave=Math.sin(performance.now()/145);
-    let armAngle=0, seated=0, material=null;
-    const horizontal=Math.max(.9,Math.min(2.6,zoom*.044))*1.16, vertical=1.65;
+    let armAngle=0, seated=0, material=null, fabric=skin, blockFaces=null;
+    const horizontal=Math.max(.9,Math.min(2.6,zoom*.044))*1.16, vertical=Math.SQRT2*Math.cos(Math.PI/6)/.43;
     const faces=[];
     function point(x,y,z) {
       if (armAngle) {
@@ -346,17 +371,17 @@ globalThis.MCM8Players = (() => {
       const x0=x-layer, x1=x+w+layer, y0=y-layer, y1=y+h+layer, z0=z-layer, z1=z+d+layer;
       const a=point(x0,y1,z0), b=point(x1,y1,z0), c=point(x1,y1,z1), e=point(x0,y1,z1);
       const lowA=point(x0,y0,z0), lowB=point(x1,y0,z0), lowC=point(x1,y0,z1), lowE=point(x0,y0,z1);
-      function face(s,t,sw,sh,origin,right,down,shade,flip=false) {
+      function face(dir,s,t,sw,sh,origin,right,down,shade,flip=false) {
         const [ax,ay]=origin, [ux,uy,ud]=right, [vx,vy,vd]=down;
         if ((ux-ax)*(vy-ay)-(uy-ay)*(vx-ax)<=0) return;
         faces.push({s,t,sw,sh,ax,ay,ux:(ux-ax)/sw,uy:(uy-ay)/sw,vx:(vx-ax)/sh,vy:(vy-ay)/sh,
-          depth:(ud+vd)/2,shade,flip,material});
+          depth:(ud+vd)/2,shade,flip,material,fabric:blockFaces?.[dir] || fabric,tile:!!blockFaces});
       }
-      face(u+d,v,w,d,a,b,e,"none",mirror);
-      face(u+d,v+d,w,h,e,c,lowE,"none",mirror);
-      face(u+2*d+w,v+d,w,h,b,a,lowB,"brightness(.84)",mirror);
-      face(mirror ? u : u+d+w,v+d,d,h,c,b,lowC,"brightness(.77)",mirror);
-      face(mirror ? u+d+w : u,v+d,d,h,a,e,lowA,"brightness(.77)",mirror);
+      face(0,u+d,v,w,d,a,b,e,"none",mirror);
+      face(2,u+d,v+d,w,h,e,c,lowE,"none",mirror);
+      face(4,u+2*d+w,v+d,w,h,b,a,lowB,"brightness(.84)",mirror);
+      face(1,mirror ? u : u+d+w,v+d,d,h,c,b,lowC,"brightness(.77)",mirror);
+      face(3,mirror ? u+d+w : u,v+d,d,h,a,e,lowA,"brightness(.77)",mirror);
     }
     function part(x,y,w,h,u,v,outerU,outerV,mirror=false) {
       box(x,y,-2,w,h,4,u,v,0,mirror);
@@ -378,6 +403,36 @@ globalThis.MCM8Players = (() => {
       solid("#93704d",-10,1,12,20,5,2); solid("#93704d",-10,1,-14,20,5,2);
       cos=Math.cos(radians);sin=Math.sin(radians);seated=-5;
     }
+    const armor=activity.armor || [];
+    function wear(slot,x,y,z,w,h,d,u,v,inflate,mirror=false) {
+      const id=armor[slot];
+      if (!id) return;
+      const [ns,path]=id.split(":");
+      const base=path?.replace(/_(helmet|chestplate|leggings|boots)$/,"").replace(/^golden$/,"gold");
+      const keys=activity.armorLayers?.[slot] ?? [ns+":textures/models/armor/"+base+"_layer_"+(slot===1?2:1)+".png"];
+      for (const key of keys) {
+        fabric=MCM8Textures.equipment("armor",key,redraw);
+        if (fabric) box(x,y,z,w,h,d,u,v,inflate,mirror);
+      }
+      fabric=skin;
+    }
+    function held(id,x) {
+      const image=MCM8Textures.equipment("items",id,redraw);
+      if (!image) {
+        blockFaces=MCM8Textures.heldBlock(id);
+        if (blockFaces) box(x-3,9,0,6,6,6,0,0);
+        blockFaces=null;
+        return;
+      }
+      // Thin two-sided sprite, with the lower-left handle at the palm.
+      // The stacked slices also expose the item's pixel edge when seen end-on.
+      for (const offset of [-.5,0,.5]) {
+        const corner=(u,v)=>point(x+offset+(u-4)*.23,12+(v-12)*.86,2+(u-4)*.92);
+        const a=corner(0,0),b=corner(16,0),d=corner(0,16);
+        faces.push({s:0,t:0,sw:16,sh:16,ax:a[0],ay:a[1],ux:(b[0]-a[0])/16,uy:(b[1]-a[1])/16,
+          vx:(d[0]-a[0])/16,vy:(d[1]-a[1])/16,depth:(b[2]+d[2])/2,shade:"none",fabric:image});
+      }
+    }
     if (!activity.boat) part(-4,0,4,12,0,16,0,32);
     if (!activity.boat) part(0,0,4,12,legacy?0:16,legacy?16:48,0,48,legacy);
     else { box(-4,10,-2,4,4,10,0,16); box(0,10,-2,4,4,10,legacy?0:16,legacy?16:48); }
@@ -386,17 +441,9 @@ globalThis.MCM8Players = (() => {
       armAngle=activity.paddles ? .55+.3*wave : main && activity.swinging ? .85+.75*wave : 0;
       const pos=left ? 4 : -4-arm;
       part(pos,12,arm,12,left&&!legacy?32:40,left&&!legacy?48:16,left?48:40,left?48:32,left&&legacy);
+      wear(2,pos-(slim ? .5 : 0),12,-2,4,12,4,40,16,1,left);
       const id=main ? activity.mainHand : activity.offHand;
-      if (id) {
-        const toolX=pos+arm/2-1;
-        solid("#745336",toolX,10,1,2,3,8);
-        if (id.endsWith("_pickaxe")) {
-          solid(gearColor(id),toolX-5,12,8,12,2,2);
-          solid(gearColor(id),toolX-5,10,8,2,2,2);
-          solid(gearColor(id),toolX+5,10,8,2,2,2);
-        }
-        else solid(gearColor(id),toolX-1,12,6,4,5,4);
-      }
+      if (id) held(id,pos+arm/2);
       armAngle=0;
     }
     hand(false);
@@ -404,11 +451,13 @@ globalThis.MCM8Players = (() => {
     hand(true);
     box(-4,24,-4,8,8,8,0,0);
     box(-4,24,-4,8,8,8,32,0,.28);
-    const [boots,legs,chest,helmet]=activity.armor || [];
-    if (boots && !activity.boat) solid(gearColor(boots),-4.3,0,-2.4,8.6,4,5);
-    if (legs) solid(gearColor(legs),-4.3,activity.boat?10:5,-2.3,8.6,activity.boat?4:8,4.6);
-    if (chest) solid(gearColor(chest),-4.4,15,-2.4,8.8,9.2,4.8);
-    if (helmet) solid(gearColor(helmet),-4.5,29,-4.5,9,3.6,9);
+    wear(3,-4,24,-4,8,8,8,0,0,1);
+    wear(2,-4,12,-2,8,12,4,16,16,1);
+    wear(1,-4,12,-2,8,12,4,16,16,.5);
+    for (const x of [-4,0]) for (const slot of [1,0]) {
+      if (activity.boat) wear(slot,x,10,-2,4,4,10,0,16,slot===1?.5:1,x===0);
+      else wear(slot,x,0,-2,4,12,4,0,16,slot===1?.5:1,x===0);
+    }
     faces.sort((a,b)=>a.depth-b.depth);
     for (const f of faces) {
       g.save();
@@ -416,27 +465,21 @@ globalThis.MCM8Players = (() => {
       if (f.flip) {g.translate(f.sw,0);g.scale(-1,1);}
       g.filter=f.shade;
       if (f.material) {g.fillStyle=f.material;g.fillRect(0,0,f.sw,f.sh);}
-      else g.drawImage(skin,f.s,f.t,f.sw,f.sh,0,0,f.sw,f.sh);
+      else if (f.tile) g.drawImage(f.fabric,0,0,f.sw,f.sh);
+      else g.drawImage(f.fabric,f.s,f.t,f.sw,f.sh,0,0,f.sw,f.sh);
       g.restore();
     }
   }
 
-  function gearColor(id) {
-    const colors={diamond:"#60d9cd",iron:"#b3bbc3",golden:"#e7be4f",netherite:"#58505c",leather:"#94623e",stone:"#8c8d87"};
-    return colors[id.split(":").pop().split("_")[0]] || "#919198";
-  }
   let animation;
   function animate(redraw) {
     if (!animation && !document.hidden) animation=setTimeout(()=>{animation=0;redraw();},160);
   }
-  const itemName=id=>id?.split(":").pop().replaceAll("_"," ");
   function details(p) {
     const a=p.activity;
     if (!a) return "";
     return [Number.isFinite(a.y) ? "Y "+Math.floor(a.y) : "",a.cover>1 ? a.cover+" below cover" : "",
-      a.boat ? (a.paddles ? "Rowing " : "Riding ")+a.boat+" boat" : "",
-      a.mainHand ? (a.swinging ? "Swinging " : "Holding ")+itemName(a.mainHand) : "",
-      a.offHand ? "Off hand: "+itemName(a.offHand) : "",...(a.armor || []).filter(Boolean).map(itemName)].filter(Boolean).join(" · ");
+      a.boat ? (a.paddles ? "Rowing " : "Riding ")+a.boat+" boat" : ""].filter(Boolean).join(" · ");
   }
   function draw(g,player,px,py,zoom,camera,redraw,showSkin=true) {
     const skin=showSkin ? loadSkin(player.skin,redraw) : null;
@@ -449,7 +492,7 @@ globalThis.MCM8Players = (() => {
         for (const dx of [0,8,16,24]) p.drawImage(defaultFace(),dx,8);
       }
       const yaw=Number.isFinite(player.yaw) ? player.yaw : 0;
-      drawModel(g,skin || plainSkin,skins.get(player.skin)?.slim,yaw,px,py,zoom,camera || flatCamera,player.activity);
+      drawModel(g,skin || plainSkin,skins.get(player.skin)?.slim,yaw,px,py,zoom,camera || flatCamera,redraw,player.activity);
       if (player.activity?.swinging || player.activity?.paddles) animate(redraw);
     } else if (showSkin) {
       if (skin) {
@@ -460,6 +503,10 @@ globalThis.MCM8Players = (() => {
       g.fillStyle="#ffdd8d";
       g.beginPath(); g.arc(px,py-5,5,0,Math.PI*2); g.fill();
     }
+    g.restore();
+  }
+  function nameTag(g,player,px,py,zoom,camera) {
+    g.save();
     g.font="600 13px system-ui"; g.textAlign="center"; g.textBaseline="top";
     g.strokeStyle="#17201c"; g.lineJoin="round"; g.lineWidth=3; g.fillStyle="#ffec9d";
     g.strokeText(player.name,px,py+4);
@@ -552,5 +599,5 @@ globalThis.MCM8Players = (() => {
   function paintUntil(group,height) {
     while (group?.length && group[0].y<height) group.shift().paint();
   }
-  return {draw,retain,jumpMenu,details,actors,paintUntil};
+  return {draw,nameTag,retain,jumpMenu,details,actors,paintUntil};
 })();

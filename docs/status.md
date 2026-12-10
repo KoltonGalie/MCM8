@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Textured player equipment in 0.3.20
+
+Close-up map characters wear atlas-backed armor and carry textured items. Gear is visual only. Terrain occludes bodies while visible players' names remain readable.
+
 ### Player activity and follow in 0.3.19
 
 The live map samples visible players every five ticks and supports cross-dimension follow, equipment and boating indicators, and terrain occlusion for close-up players and mobs. Browse supports operator upload of a catalog JAR independently of local installation.

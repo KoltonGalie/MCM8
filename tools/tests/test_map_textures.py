@@ -77,6 +77,35 @@ class MapTextureTest(unittest.TestCase):
         self.assertEqual((0,0,0,255), pixel(index["icons"]["ship:pilot"], 0))
         self.assertNotIn("ship:broken", index["icons"])
 
+    def test_equipment_keeps_mod_namespace_sheet_uv_and_item_alpha(self):
+        with ZipFile(io.BytesIO(), "w") as mod, ZipFile(io.BytesIO(), "w") as override:
+            root = "assets/toolbox/"
+            mod.writestr(root+"blockstates/base.json", '{"variants":{"":{"model":"toolbox:block/base"}}}')
+            mod.writestr(root+"models/block/base.json", '{"textures":{"particle":"toolbox:block/base"}}')
+            mod.writestr(root+"textures/block/base.png", png("gray"))
+            mod.writestr(root+"models/item/template.json", '{"textures":{"layer0":"#blade"}}')
+            mod.writestr(root+"models/item/cutter.json",
+                         '{"parent":"toolbox:item/template","textures":{"blade":"toolbox:item/metal"}}')
+            mod.writestr(root+"textures/item/metal.png", png("red"))
+            override.writestr(root+"textures/item/metal.png", png((17, 23, 42, 128)))
+            sheet = Image.new("RGBA", (64, 32))
+            for y in range(32):
+                for x in range(64):
+                    sheet.putpixel((x,y), (x,y,200,255))
+            buf = io.BytesIO()
+            sheet.save(buf, "PNG")
+            mod.writestr(root+"textures/models/armor/custom_layer_2.png", buf.getvalue())
+            index, image = build([mod,override])
+        atlas = Image.open(io.BytesIO(image))
+        def pixel(slot,x,y):
+            return atlas.getpixel(((slot-1)%64*16+x, (slot-1)//64*16+y))
+        slots = index["armor"]["toolbox:textures/models/armor/custom_layer_2.png"]
+        self.assertEqual(len(slots),8)
+        for i,slot in enumerate(slots):
+            self.assertEqual(pixel(slot,5,7), (16*(i%4)+5,16*(i//4)+7,200,255))
+        item, = index["items"]["toolbox:cutter"]
+        self.assertEqual(pixel(item,7,9), (17,23,42,128))
+
     def test_inheritance_orientation_tint_and_override(self):
         with ZipFile(io.BytesIO(), "w") as base, ZipFile(io.BytesIO(), "w") as pack:
             def put(path, obj):

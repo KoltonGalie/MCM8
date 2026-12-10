@@ -19,7 +19,7 @@ before playing them without it. To undo the uninstall, close Minecraft and move 
 
 Dedicated NeoForge servers can publish a versioned client pack and host a
 browser map with 2D and Angled views, landmarks, player locations with a persistent opt-out, and
-private terrain history. Install MCM8 on each client before
+private terrain history. Zoom in to see the character's armor and held items. Visible players' name tags stay readable through terrain. Install MCM8 on each client before
 joining a managed server. [Dedicated server setup](docs/guides/dedicated-server.md)
 
 **Only accept server packs from people you trust.** Minecraft mods run

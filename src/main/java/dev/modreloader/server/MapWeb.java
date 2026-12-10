@@ -21,7 +21,7 @@ import java.util.concurrent.*;
 final class MapWeb implements AutoCloseable {
     private record Player(UUID id, String name, double x, double z, String dimension, String skin, float yaw, Activity activity) {}
     private record Activity(double y, int cover, boolean swinging, boolean leftHanded, String mainHand,
-                            String offHand, List<String> armor, String boat, float boatYaw, int paddles) {}
+                            String offHand, List<String> armor, List<List<String>> armorLayers, String boat, float boatYaw, int paddles) {}
     private record Live(int online, List<Player> players) {}
     private record OverviewKey(String dimension, int x, int z, int lod) {}
     private record Cached(long until, byte[] bytes) {}
@@ -267,10 +267,18 @@ final class MapWeb implements AutoCloseable {
                 player.getBlockX() & 15, player.getBlockZ() & 15) - (int)Math.floor(player.getEyeY()));
         var boat = player.getVehicle() instanceof net.minecraft.world.entity.vehicle.Boat b ? b : null;
         var armor = new ArrayList<String>(4);
-        for (var stack : player.getArmorSlots()) armor.add(item(stack));
+        var armorLayers = new ArrayList<List<String>>(4);
+        for (var stack : player.getArmorSlots()) {
+            armor.add(item(stack));
+            if (stack.getItem() instanceof net.minecraft.world.item.ArmorItem piece) {
+                boolean inner = piece.getEquipmentSlot() == net.minecraft.world.entity.EquipmentSlot.LEGS;
+                armorLayers.add(piece.getMaterial().value().layers().stream()
+                        .map(layer -> layer.texture(inner).toString()).toList());
+            } else armorLayers.add(List.of());
+        }
         var activity = new Activity(player.getY(), cover, player.swinging,
                 player.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT,
-                item(player.getMainHandItem()), item(player.getOffhandItem()), List.copyOf(armor),
+                item(player.getMainHandItem()), item(player.getOffhandItem()), List.copyOf(armor), List.copyOf(armorLayers),
                 boat == null ? "" : boat.getVariant().getName(), boat == null ? 0 : boat.getYRot(),
                 boat == null ? 0 : (boat.getPaddleState(0) ? 1 : 0) | (boat.getPaddleState(1) ? 2 : 0));
         String skin = skins.computeIfAbsent(player.getUUID(), ignored -> skin(player));

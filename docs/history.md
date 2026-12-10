@@ -2847,3 +2847,5 @@ Left-drag pans and right-drag rotates the Angled camera. Both viewers render nea
 ### 2026-12-10 - Follow, activity and terrain occlusion (0.3.19)
 
 Dedicated Linux sampling fixture and browser regressions covered player equipment, covered terrain, cross-dimension following and boat activity. Operator catalog uploads moved to Browse.
+
+- **0.3.20** — Added textured equipment and a separate name-label pass. Checked four camera bearings with real game textures, modded asset inheritance and cave occlusion.

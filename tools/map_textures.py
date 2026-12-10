@@ -337,12 +337,43 @@ def bake_assets(archives):
                 pixels[raw]=len(sprites)
             icons[":".join(match.groups())]=pixels[raw]
     if not sprites:raise ValueError("No usable block models and textures in the selected archives")
+    # Preserve the worn armor UV layout as eight 16px tiles per 64x32 sheet.
+    armor, items = {}, {}
+    for name in sorted(files):
+        sheet = re.fullmatch(r"assets/([\w.-]+)/textures/(models/armor/[\w./-]+)\.png", name)
+        if sheet:
+            key = sheet[1]+":textures/"+sheet[2]+".png"
+            texture = sheet[1]+":"+sheet[2]
+            parts = [sprite(texture,(x,y,x+4,y+8),0)
+                     for y in (0,8) for x in (0,4,8,12)]
+            if all(parts):
+                armor[key] = parts
+            continue
+        item = re.fullmatch(r"assets/([\w.-]+)/models/item/([\w./-]+)\.json", name)
+        if item:
+            key = item[1]+":"+item[2]
+            textures, _ = model(item[1]+":item/"+item[2])
+            layers = []
+            for i in range(5):
+                texture = textures.get("layer"+str(i))
+                seen_refs = set()
+                while isinstance(texture,str) and texture.startswith("#") and texture not in seen_refs:
+                    seen_refs.add(texture)
+                    texture = textures.get(texture[1:])
+                if not isinstance(texture,str) or texture.startswith("#"):
+                    break
+                slot = sprite(texture,(0,0,16,16),0)
+                if slot:
+                    layers.append(slot)
+            if layers:
+                items[key] = layers
+
     atlas=Image.new("RGBA",(COLUMNS*SIZE,math.ceil(len(sprites)/COLUMNS)*SIZE))
     for i,image in enumerate(sprites):atlas.paste(image,(i%COLUMNS*SIZE,i//COLUMNS*SIZE))
     output=io.BytesIO();atlas.save(output,format="PNG")
     png=output.getvalue()
     file="texture-atlas-"+hashlib.sha256(png).hexdigest()+".png"
-    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"planes":planes,"heights":heights,"icons":icons},png
+    return {"version":1,"atlas":file,"blocks":blocks,"multipart":multipart,"layouts":layouts,"planes":planes,"heights":heights,"icons":icons,"armor":armor,"items":items},png
 
 
 def publish(path, contents):
