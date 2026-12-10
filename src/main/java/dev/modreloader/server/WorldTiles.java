@@ -94,6 +94,22 @@ final class WorldTiles {
         return sources.values().stream().map(Source::dimension).toList();
     }
 
+    byte[] terrainStamp(String dimension, int minX, int minZ, int maxX, int maxZ) throws IOException {
+        var source = sources.get(dimension);
+        if (source == null || maxX < minX || maxZ < minZ || (long) maxX - minX > 64 || (long) maxZ - minZ > 64)
+            return null;
+        var stamps = new ArrayList<String>(16);
+        for (int z = minZ >> 5; z <= (maxZ >> 5); z++) for (int x = minX >> 5; x <= (maxX >> 5); x++) {
+            var region = source.regions().resolve("r." + x + "." + z + ".mca");
+            try {
+                stamps.add(Long.toString(Files.getLastModifiedTime(region).to(java.util.concurrent.TimeUnit.NANOSECONDS)));
+            } catch (NoSuchFileException missing) {
+                stamps.add("-");
+            }
+        }
+        return JSON.toJson(stamps).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     byte[] tile(String dimension, int x, int z) throws IOException {
         return tile(dimension, x, z, false);
     }

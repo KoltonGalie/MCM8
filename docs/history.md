@@ -2855,3 +2855,5 @@ Dedicated Linux sampling fixture and browser regressions covered player equipmen
 - **0.3.22** — Added optional OPAC claims and AeroClaims craft labels with an owner allowlist. Verified OPAC claim output, its force-load flag and server claim hiding across a restart on an isolated dedicated server.
 
 - **0.3.23** — Added the two exact managed minimap config targets and verified adjacent settings and data paths remain rejected.
+
+- **0.3.24** — Added bounded saves for edited chunks and close-view checks for changed region files. Verified placed and broken terrain through a dedicated-server fixture and a browser refresh test.

@@ -15,6 +15,9 @@ authors = "Liu_Mei"
 [[mixins]]
 config = "mcm8.mixins.json"
 
+[[mixins]]
+config = "mcm8-server.mixins.json"
+
 [[dependencies.modreloader]]
 modId = "neoforge"
 type = "required"

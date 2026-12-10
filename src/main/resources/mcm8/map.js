@@ -15,6 +15,7 @@ const state = {
 };
 let timer, frame, playback, terrainRequest, requestNumber = 0, playersBusy = false;
 const tileCache = new Map();
+let stampView = '', terrainStamps = [], stampBusy = false, stampUnsupported = false;
 
 for (const [id, name] of Object.entries(layerNames)) {
     const input = document.createElement('input');
@@ -282,6 +283,42 @@ async function fetchJson(path,signal,archive) {
     return reply.json();
 }
 
+async function pollTerrain() {
+    if (stampUnsupported || stampBusy || document.hidden || pointers.size || state.history || !state.dimensions.length) return;
+    const bounds = area();
+    if (bounds.lod !== 0) { stampView = ''; return; }
+    const dimension = state.dimension;
+    const limits = bounds.bounds.map((value,i) => Math.max(-1875000, Math.min(1875000, value + (i<2 ? -1 : 1))));
+    const view = dimension + '/' + limits.join('/');
+    const own = requestNumber;
+    stampBusy = true;
+    try {
+        const next = await fetchJson('terrain-stamp/'+view,AbortSignal.timeout(2200),false);
+        if (next === null) { stampUnsupported = true; return; }
+        if (state.history || document.hidden || dimension !== state.dimension || own !== requestNumber) return;
+        const left=limits[0]>>5, top=limits[1]>>5, width=(limits[2]>>5)-left+1;
+        if (stampView === view && next.some((stamp,i) => terrainStamps[i] !== stamp)) {
+            const changed = (x,z) => {
+                const i = ((z>>5)-top)*width + (x>>5)-left;
+                return terrainStamps[i] !== next[i];
+            };
+            for (const [x,z] of bounds.tiles) {
+                for (const layer of ['tile','blocks']) {
+                    const entry = tileCache.get(layer+'/'+dimension+'/'+x+'/'+z);
+                    if (!entry) continue;
+                    const halo = layer === 'blocks' ? 1 : 0;
+                    let dirty = false;
+                    for (const dx of [-halo,0,halo]) for (const dz of [-halo,0,halo]) dirty ||= changed(x+dx,z+dz);
+                    entry.until = dirty ? 0 : Date.now()+7000;
+                }
+            }
+            refresh();
+        }
+        stampView = view;
+        terrainStamps = next;
+    } catch {} finally { stampBusy = false; }
+}
+
 async function readTile(path,x,z,signal,archive) {
     const cached = tileCache.get(path);
     if (cached && cached.until > Date.now()) return cached.data;
@@ -335,7 +372,7 @@ async function load() {
         }));
         if (!current()) return;
         if (i < 15 && (fresh.size || reference.size)) {
-            state.terrain = new Map(fresh);
+            state.terrain = archive ? new Map(fresh) : new Map([...state.terrain, ...fresh]);
             state.reference = new Map(reference);
             draw();
         }
@@ -710,6 +747,8 @@ async function boot() {
     metadata();
     updatePlayers();
     setInterval(updatePlayers,500);
+    setInterval(pollTerrain,2500);
+    pollTerrain();
     setInterval(() => {
         if (!document.hidden && !pointers.size && !playback) { if (!state.history) metadata(); refresh(); }
     },12000);

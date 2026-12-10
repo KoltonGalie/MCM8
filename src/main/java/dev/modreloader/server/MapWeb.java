@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange;
 import dev.modreloader.ModReloader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,7 +32,9 @@ final class MapWeb implements AutoCloseable {
     private final MapLayers layers;
     private final byte[] layerScript;
     private final String access, historyAccess, password, historyPassword;
-    private final boolean positions;
+    private final boolean positions, saveEdits;
+    private record Edited(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> level, int x, int z) {}
+    private final SequencedSet<Edited> edited = new LinkedHashSet<>();
     private final ScheduledThreadPoolExecutor background = new ScheduledThreadPoolExecutor(1,
             Thread.ofPlatform().name("mcm8-map-", 0).factory());
     private final Semaphore queueSlots = new Semaphore(64);
@@ -54,6 +57,7 @@ final class MapWeb implements AutoCloseable {
         script = resource("/mcm8/map.js");
         textureScript = resource("/mcm8/face-textures.js");
         positions = Boolean.parseBoolean(options.getProperty("map.players", "false"));
+        saveEdits = Boolean.parseBoolean(options.getProperty("map.liveSaveEdits", "true"));
         historyAccess = options.getProperty("map.history.access", "private");
         if (!Set.of("off", "private", "public").contains(historyAccess)) throw new IOException("Invalid map.history.access");
         historyPassword = System.getenv("MCM8_MAP_HISTORY_PASSWORD");
@@ -83,8 +87,23 @@ final class MapWeb implements AutoCloseable {
         });
     }
 
+    void edited(net.minecraft.world.level.LevelAccessor level, net.minecraft.core.BlockPos pos) {
+        if (saveEdits && level instanceof ServerLevel serverLevel && serverLevel.getServer().isSameThread()
+                && edited.size() < 512) edited.add(new Edited(serverLevel.dimension(), pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
     void tick(MinecraftServer server) {
         layers.tick(server);
+        if (server.getTickCount() % 20 == 0 && server.getAverageTickTimeNanos() < TimeUnit.MILLISECONDS.toNanos(40) && !edited.isEmpty()) {
+            var key = edited.removeFirst();
+            var level = server.getLevel(key.level());
+            if (level != null && !level.noSave()) {
+                var cache = level.getChunkSource();
+                var chunk = cache.getChunkNow(key.x(), key.z());
+                if (chunk != null && chunk.isUnsaved())
+                    ((dev.modreloader.server.mixin.ChunkMapSaveInvoker) cache.chunkMap).mcm8SaveChunk(chunk);
+            }
+        }
         if (server.getTickCount() % 5 != 0) return;
         var place = landmarks;
         if (place != null && server.getTickCount() % 10 == 0) place.spawn(server.overworld().getSharedSpawnPos());
@@ -190,6 +209,10 @@ final class MapWeb implements AutoCloseable {
             var id=net.minecraft.resources.ResourceLocation.parse(dimension(parts[3]));
             var key=net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,id);
             return json(layers.request(key,coordinate(parts[4]),coordinate(parts[5]),coordinate(parts[6])));
+        }
+        if (parts.length == 8 && parts[2].equals("terrain-stamp")) {
+            return tiles.terrainStamp(dimension(parts[3]), coordinate(parts[4]), coordinate(parts[5]),
+                    coordinate(parts[6]), coordinate(parts[7]));
         }
         if (parts.length == 6 && parts[2].equals("blocks")) {
             return tiles.blocks(dimension(parts[3]), coordinate(parts[4]), coordinate(parts[5]));

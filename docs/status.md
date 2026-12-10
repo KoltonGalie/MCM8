@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Responsive saved terrain in 0.3.24
+
+Close-zoom viewers check for changed regions. Bounded save requests bring placement and break events to the map while the server has tick headroom.
+
 ### Optional claims providers in 0.3.22
 
 The map can share explicitly selected OPAC claims and label eligible AeroClaims craft. FTB public visibility still applies to FTB claims.

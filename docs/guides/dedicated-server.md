@@ -109,6 +109,8 @@ Rebuild the texture index with 0.3.21 or newer to use item model third-person ha
 
 The atlas samples pixel art at 16×16 per face. Supported block-state variants choose face artwork and orientation, including horizontal log ends. Biome tint applies to the layers marked for tinting. Animated blocks use a still frame. Partial models can use their own representative texture. Unresolved multipart or custom models keep their existing map rendering. Wide zoom and archive playback use their existing terrain data.
 
+At close zoom, live viewers on 0.3.24 or newer check region timestamps every 2.5 seconds and fetch visible terrain only when needed. Minecraft still supplies saved chunks. By default, MCM8 queues only block placement and break events for earlier saves, deduplicates edits to the same chunk, and allows at most one queued save per second while average tick time is below 40 ms. The normal region IO worker writes the chunk. Other world changes still follow Minecraft's usual save cycle. Set `map.liveSaveEdits=false` to use the normal save cadence for all terrain.
+
 ### Landmarks and player labels
 
 World spawn is automatic. A level-2 Minecraft operator can change landmarks with commands. Run `add` and `move` at the intended location. Console automation can use Minecraft's `execute in … positioned … run` prefix.

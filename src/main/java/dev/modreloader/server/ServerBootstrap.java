@@ -38,6 +38,16 @@ public final class ServerBootstrap {
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, event -> ServerUploads.stop());
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class, event -> ServerUploads.tick());
         NeoForge.EVENT_BUS.addListener(MapCommands::register);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
+                net.neoforged.neoforge.event.level.BlockEvent.BreakEvent.class, ServerBootstrap::mapEdit);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
+                net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent.class, event -> {
+                    if (event instanceof net.neoforged.neoforge.event.level.BlockEvent.EntityMultiPlaceEvent multi) {
+                        var map = ServerWeb.map();
+                        if (map != null) for (var block : multi.getReplacedBlockSnapshots())
+                            map.edited(event.getLevel(), block.getPos());
+                    } else mapEdit(event);
+                });
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class,
                 event -> {
                     var map = ServerWeb.map();
@@ -58,6 +68,11 @@ public final class ServerBootstrap {
      * dedicated-server entry is separate from the client one because the client
      * list references client-only classes.
      */
+    private static void mapEdit(net.neoforged.neoforge.event.level.BlockEvent event) {
+        var map = ServerWeb.map();
+        if (map != null) map.edited(event.getLevel(), event.getPos());
+    }
+
     private static void installDevEntry() {
         try {
             Class.forName("dev.modreloader.dev.ServerDev")
