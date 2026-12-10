@@ -89,7 +89,11 @@ globalThis.MCM8Camera = (() => {
     },true);
     return points;
   }
-  return {pose,gestures,allFaces:1|2|4|2048|4096};
+  function blockHeight(state) {
+    const snow = /^minecraft:snow\[layers=([1-8])\]$/.exec(state);
+    return snow ? Number(snow[1]) / 8 : 1;
+  }
+  return {pose,gestures,blockHeight,allFaces:1|2|4|2048|4096};
 })();
 
 // Shared by the built-in map and the hosted viewer. Atlas slots are signed and one-based.

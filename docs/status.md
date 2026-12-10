@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Smoother terrain and snow layers in 0.3.26
+
+The bundled and hosted viewers retain available live terrain while replacement tiles load. Close-up Angled views use saved snow layer heights and expose edges alongside shallower snow.
+
 ### Visual defaults in 0.3.25
 
 Pack sync can seed visual assets and player defaults while preserving later player settings. Conflicting minimap config replacements require consent and keep a backup.

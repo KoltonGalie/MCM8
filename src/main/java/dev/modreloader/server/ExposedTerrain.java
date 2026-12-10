@@ -22,6 +22,7 @@ final class ExposedTerrain {
         final String[] names;
         final String[] stateKeys;
         final boolean[] air, openModel;
+        final byte[] modelHeights;
         final int bits;
         final long[] data;
         final byte[] sky;
@@ -34,11 +35,18 @@ final class ExposedTerrain {
             stateKeys = new String[names.length];
             air = new boolean[names.length];
             openModel = new boolean[names.length];
+            modelHeights = new byte[names.length];
+            Arrays.fill(modelHeights, (byte) 16);
             for (int i = 0; i < names.length; i++) {
                 names[i] = palette.getCompound(i).getString("Name");
                 var props = palette.getCompound(i).getCompound("Properties");
                 stateKeys[i] = props.isEmpty() ? names[i] : names[i] + props.getAllKeys().stream().sorted()
                         .map(key -> key + "=" + props.getString(key)).collect(Collectors.joining(",", "[", "]"));
+                if (names[i].equals("minecraft:snow")) {
+                    String layers = props.getString("layers");
+                    if (layers.length() == 1 && layers.charAt(0) >= '1' && layers.charAt(0) <= '8')
+                        modelHeights[i] = (byte) (2 * (layers.charAt(0) - '0'));
+                }
                 air[i] = invisible.test(names[i]);
                 openModel[i] = open.test(names[i]);
             }
@@ -117,6 +125,7 @@ final class ExposedTerrain {
         boolean overflow = false;
         var above = new byte[AREA];
         var layer = new byte[AREA];
+        var modelHeights = new byte[AREA];
         for (int i = 0; i < AREA; i++) if (columns[i] != null) above[i] = 2;
         int[] queue = new int[AREA], states = new int[AREA];
         var sections = new Section[AREA];
@@ -129,6 +138,7 @@ final class ExposedTerrain {
             for (int i = 0; i < AREA; i++) {
                 layer[i] = 0; // Unknown neighbours and solids both occlude a face.
                 states[i] = -1;
+                modelHeights[i] = 16;
                 if (columns[i] == null) continue;
                 Section section = sections[i];
                 int index = row + indices[i];
@@ -137,6 +147,7 @@ final class ExposedTerrain {
                     if (state >= section.names.length) { states[i] = -1; clearSky[i] = false; continue; }
                     if (!section.air[state]) {
                         states[i] = state;
+                        modelHeights[i] = section.modelHeights[state];
                         if (!section.openModel[state]) { clearSky[i] = false; continue; }
                     }
                 }
@@ -158,10 +169,13 @@ final class ExposedTerrain {
                 int i = (BORDER + (p >> 4)) * WIDTH + BORDER + (p & 15);
                 Section section = sections[i];
                 if (states[i] < 0) continue;
-                int mask = (above[i] == 2 ? TOP : 0) | (layer[i + 1] == 2 ? EAST : 0)
-                        | (layer[i + WIDTH] == 2 ? SOUTH : 0);
+                int height = modelHeights[i];
+                int mask = (above[i] == 2 ? TOP : 0)
+                        | (visibleSide(layer, above, modelHeights, height, i + 1) ? EAST : 0)
+                        | (visibleSide(layer, above, modelHeights, height, i + WIDTH) ? SOUTH : 0);
                 if (section.openModel[states[i]] && layer[i] == 2) mask |= TOP;
-                int back = (layer[i-1] == 2 ? 1 : 0) | (layer[i-WIDTH] == 2 ? 2 : 0);
+                int back = (visibleSide(layer, above, modelHeights, height, i - 1) ? 1 : 0)
+                        | (visibleSide(layer, above, modelHeights, height, i - WIDTH) ? 2 : 0);
                 if (mask == 0 && back == 0) continue;
                 String name = section.names[states[i]];
                 int rgb = color.get(name, section.biomes, row + p);
@@ -187,6 +201,11 @@ final class ExposedTerrain {
         return new Tile(renderedHeights, colors, new String(materials),
                 overflow ? null : Arrays.copyOf(faces, used), overflow ? null : palette.keySet().toArray(String[]::new),
                 overflow ? null : Arrays.copyOf(faceStates, used / 4), overflow ? null : Arrays.copyOf(backFaces, used / 4));
+    }
+
+    private static boolean visibleSide(byte[] layer, byte[] above, byte[] heights, int height, int neighbor) {
+        // A lower snow layer leaves exterior space in the top of its block cell.
+        return layer[neighbor] == 2 || (heights[neighbor] < height && above[neighbor] == 2);
     }
 
     private static int visit(byte[] layer, int[] queue, int end, int p) {

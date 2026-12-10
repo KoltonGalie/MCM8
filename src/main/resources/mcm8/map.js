@@ -146,8 +146,9 @@ function drawFrame() {
                 const by=cell.blocks[i]-base, flags=cell.blocks[i+1], color=cell.blocks[i+2];
                 const [px,py]=project(x,z,by), lightAt=by===top ? light : 1;
                 if (MCM8Textures.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,camera,lightAt,draw)) continue;
-                const wall=state.zoom*camera.rise;
-                camera.solid(ctx,flags,px,py,size,wall,wall,shade(color,lightAt),shade(color,.70),shade(color,.83));
+                const rise=state.zoom*camera.rise;
+                const wall=rise*MCM8Camera.blockHeight(cell.blocks[i+3]);
+                camera.solid(ctx,flags,px,py+rise-wall,size,wall,wall,shade(color,lightAt),shade(color,.70),shade(color,.83));
             }
             MCM8Players.paintUntil(group,Infinity);
             continue;
@@ -321,12 +322,55 @@ async function pollTerrain() {
 
 async function readTile(path,x,z,signal,archive) {
     const cached = tileCache.get(path);
-    if (cached && cached.until > Date.now()) return cached.data;
+    if (cached && cached.until > Date.now()) {
+        tileCache.delete(path);
+        tileCache.set(path,cached);
+        return cached.data;
+    }
     const tile = await fetchJson(path,signal,archive);
+    signal.throwIfAborted();
     const data = tile ? {...tile,columns:blockColumns(tile.faces,tile.palette,tile.faceStates,tile.backFaces),x,z} : null;
-    if (tileCache.size >= 420) tileCache.delete(tileCache.keys().next().value);
+    tileCache.delete(path);
     tileCache.set(path,{data,until:Date.now()+(archive ? 12000 : 7000)});
+    if (tileCache.size > 420) tileCache.delete(tileCache.keys().next().value);
     return data;
+}
+
+function tilePath(dimension,lod,x,z,detail = false) {
+    return lod ? 'overview/'+dimension+'/'+lod+'/'+x+'/'+z : (detail ? 'blocks/' : 'tile/')+dimension+'/'+x+'/'+z;
+}
+
+function cachedLiveTile(dimension,lod,x,z,detail) {
+    const exact = tileCache.get(tilePath(dimension,lod,x,z,detail));
+    if (exact?.data || (exact && (!detail || lod))) return exact.data;
+    const surface = lod ? null : tileCache.get(tilePath(dimension,0,x,z,!detail))?.data;
+    if (surface) return surface;
+    const sources = [];
+    for (const level of [0,1,2,3].filter(level=>level!==lod)
+        .sort((a,b)=>Math.abs(a-lod)-Math.abs(b-lod) || a-b)) {
+        const ratio=2**(lod-level), tiles=new Map();
+        for (let cz=Math.floor(z*ratio); cz<Math.ceil((z+1)*ratio); cz++) {
+            for (let cx=Math.floor(x*ratio); cx<Math.ceil((x+1)*ratio); cx++) {
+                const tile=tileCache.get(tilePath(dimension,level,cx,cz))?.data ||
+                    (level===0 ? tileCache.get(tilePath(dimension,0,cx,cz,true))?.data : null);
+                if (tile) tiles.set(cx+'/'+cz,tile);
+            }
+        }
+        if (tiles.size) sources.push({ratio,tiles});
+    }
+    if (!sources.length) return undefined;
+    const colors = Array(256).fill(0), heights = Array(256).fill(0);
+    for (let p=0; p<256; p++) {
+        for (const {ratio,tiles} of sources) {
+            const u=Math.floor((x*16+(p&15)+.5)*ratio), v=Math.floor((z*16+(p>>4)+.5)*ratio);
+            const tile=tiles.get((u>>4)+'/'+(v>>4));
+            if (!tile) continue;
+            const i=(v&15)*16+(u&15);
+            colors[p]=tile.colors[i];heights[p]=tile.heights[i];
+            break;
+        }
+    }
+    return {x,z,colors,heights};
 }
 
 async function load() {
@@ -346,13 +390,24 @@ async function load() {
         applyTimeline(info);
     }
     const at = state.at, compare = state.compare, fresh = new Map(), reference = new Map();
-    const {lod,tiles} = view;
+    const {lod,tiles} = view,detail=state.angled && state.zoom>=14 && lod===0;
     const viewport = [dimension,lod,archive ? at : 'live',compare].join('/');
-    if (viewport !== state.viewport) {
-        state.lod = lod;
+    const sameView = viewport === state.viewport;
+    const previous = sameView ? state.terrain : new Map();
+    state.lod = lod;
+    state.viewport = viewport;
+    if (!archive) {
+        for (const [x,z] of tiles) {
+            const key=x+'/'+z;
+            const cached=cachedLiveTile(dimension,lod,x,z,detail);
+            const tile=cached===undefined ? previous.get(key) : cached;
+            if (tile) fresh.set(key,tile);
+        }
+        state.terrain = new Map(fresh);
+        draw();
+    } else if (!sameView) {
         state.terrain = new Map();
         state.reference = new Map();
-        state.viewport = viewport;
         draw();
     }
     let failure = false;
@@ -360,10 +415,13 @@ async function load() {
         await Promise.all(tiles.slice(i,i+5).map(async ([x,z]) => {
             const suffix = x+'/'+z;
             const prefix = archive ? 'history/tile/'+dimension+'/'+lod+'/' : null;
-            const path = archive ? prefix+at+'/'+suffix : lod ? 'overview/'+dimension+'/'+lod+'/'+suffix : (state.angled && state.zoom >= 14 ? 'blocks/' : 'tile/')+dimension+'/'+suffix;
+            const path = archive ? prefix+at+'/'+suffix : tilePath(dimension,lod,x,z,detail);
             try {
-                const tile = await readTile(path,x,z,signal,archive);
+                let tile = await readTile(path,x,z,signal,archive);
+                if (!archive && detail && !tile)
+                    tile = await readTile(tilePath(dimension,lod,x,z),x,z,signal,false);
                 if (tile) fresh.set(suffix,tile);
+                else fresh.delete(suffix);
                 if (archive && compare !== null) {
                     const other = await readTile(prefix+compare+'/'+suffix,x,z,signal,true);
                     if (other) reference.set(suffix,other);
@@ -371,8 +429,8 @@ async function load() {
             } catch (error) { if (error.name !== 'AbortError') failure = true; }
         }));
         if (!current()) return;
-        if (i < 15 && (fresh.size || reference.size)) {
-            state.terrain = archive ? new Map(fresh) : new Map([...state.terrain, ...fresh]);
+        if (!archive || i < 15 && (fresh.size || reference.size)) {
+            state.terrain = new Map(fresh);
             state.reference = new Map(reference);
             draw();
         }

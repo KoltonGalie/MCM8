@@ -7,7 +7,7 @@ import java.util.function.IntUnaryOperator;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExposedTerrainTest {
-    private static final String[] NAMES = {"air","stone","oak_log","oak_leaves","oak_planks","sugar_cane"};
+    private static final String[] NAMES = {"air","stone","oak_log","oak_leaves","oak_planks","sugar_cane","snow:1","snow:4","snow_block"};
     private static ExposedTerrain.Decoded chunk(IntUnaryOperator block) {
         var nbt = new CompoundTag();
         var maps = new CompoundTag();
@@ -16,7 +16,14 @@ class ExposedTerrainTest {
         var states = new CompoundTag();
         var palette = new ListTag();
         for (String name : NAMES) {
-            var tag = new CompoundTag(); tag.putString("Name","minecraft:" + name);
+            var tag = new CompoundTag();
+            String[] state = name.split(":");
+            tag.putString("Name", "minecraft:" + state[0]);
+            if (state.length == 2) {
+                var properties = new CompoundTag();
+                properties.putString("layers", state[1]);
+                tag.put("Properties", properties);
+            }
             if (name.equals("oak_log")) {
                 var properties = new CompoundTag(); properties.putString("axis","x");
                 tag.put("Properties",properties);
@@ -112,6 +119,27 @@ class ExposedTerrainTest {
             String expected = tile.faces()[4*i+1] == 1 ? "minecraft:oak_log[axis=x]" : "minecraft:stone";
             assertEquals(expected,tile.palette()[tile.faceStates()[i]]);
         }
+    }
+
+    @Test void snowLayersExposeTheDifferenceAcrossSavedChunkBorders() {
+        var chunks = new ExposedTerrain.Decoded[9];
+        chunks[4] = chunk(i -> {
+            if ((i >> 8) == 0) return 1;
+            return switch (i) {
+                case 256 + 3*16 + 14, 256 + 3*16 + 15 -> 7;
+                case 256 + 4*16 + 15 -> 8;
+                case 256 + 5*16 + 15 -> 6;
+                default -> 0;
+            };
+        });
+        chunks[5] = chunk(i -> (i >> 8) == 0 ? 1 : i == 256 + 3*16 || i == 256 + 4*16 ? 6 : i == 256 + 5*16 ? 8 : 0);
+        var tile = ExposedTerrain.build(chunks, 0, (name, biome, i) -> 0xffffff);
+        assertEquals(0, flags(tile.faces(), 14, 1, 3) & ExposedTerrain.EAST);
+        assertEquals(ExposedTerrain.EAST, flags(tile.faces(), 15, 1, 3) & ExposedTerrain.EAST);
+        assertEquals(ExposedTerrain.EAST, flags(tile.faces(), 15, 1, 4) & ExposedTerrain.EAST);
+        assertEquals(0, flags(tile.faces(), 15, 1, 5) & ExposedTerrain.EAST);
+        assertTrue(java.util.List.of(tile.palette()).contains("minecraft:snow[layers=1]"));
+        assertTrue(java.util.List.of(tile.palette()).contains("minecraft:snow[layers=4]"));
     }
 
     @Test void seamUsesSavedNeighborAndUnknownEdgesStayClosed() {
