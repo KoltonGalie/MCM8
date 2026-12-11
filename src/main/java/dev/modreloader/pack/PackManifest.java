@@ -27,6 +27,18 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
         public boolean initial() { return asset() || "default".equals(kind); }
     }
 
+    public static String minimumClient(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_MANIFEST) throw new IOException("Pack manifest exceeds the size limit.");
+        try {
+            var field = com.google.gson.JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
+                    .getAsJsonObject().get("minimumMcm8Version");
+            if (field == null) return null;
+            if (field.isJsonPrimitive() && field.getAsJsonPrimitive().isString()
+                    && field.getAsString().matches("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}")) return field.getAsString();
+        } catch (RuntimeException invalid) { throw new IOException("Invalid MCM8 pack manifest.", invalid); }
+        throw new IOException("Invalid minimum MCM8 client version.");
+    }
+
     public static PackManifest parse(byte[] bytes) throws IOException {
         if (bytes.length > MAX_MANIFEST) throw new IOException("Pack manifest exceeds its size limit.");
         try {

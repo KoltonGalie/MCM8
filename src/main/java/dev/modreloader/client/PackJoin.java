@@ -1,6 +1,7 @@
 package dev.modreloader.client;
 
 import dev.modreloader.launch.Relauncher;
+import dev.modreloader.launch.ClientRelease;
 import dev.modreloader.ModReloader;
 import dev.modreloader.pack.*;
 import net.minecraft.client.Minecraft;
@@ -29,11 +30,17 @@ public final class PackJoin {
     private static int resumeTicks;
     private static boolean restoring;
     private static final String RESUME = "modreloader/pack/resume.txt";
+    private static final String UPDATE = "modreloader/self-update/";
+    private static volatile String deferred = "";
     private record Endpoint(URI uri, boolean configured) {}
 
     private PackJoin() {}
 
     public static boolean begin(Screen parent, Minecraft mc, ServerAddress address, ServerData data, boolean quickPlay) {
+        return begin(parent, mc, address, data, quickPlay, false);
+    }
+
+    private static boolean begin(Screen parent, Minecraft mc, ServerAddress address, ServerData data, boolean quickPlay, boolean later) {
         if (bypass || data.isLan() || data.isRealm()) return false;
         if (restoring) {
             error(mc, parent, "Close Minecraft to finish restoring the previous pack.");
@@ -66,9 +73,60 @@ public final class PackJoin {
                     mc.execute(() -> { if (mc.screen == screen) connect(parent, mc, address, data, quickPlay); });
                     return;
                 }
-                var manifest = PackManifest.parse(bytes);
                 if (!state.server().isBlank() && !state.server().equals(endpoint.toString()) && !state.files().isEmpty())
                     throw new IOException("This instance manages a different server pack. Use a separate Minecraft instance for this server.");
+                String installed = runtimeVersion();
+                String minimum = PackManifest.minimumClient(bytes);
+                boolean required = minimum != null && ClientRelease.newer(minimum, installed);
+                if (!later || required) {
+                    mc.execute(() -> screen.message = "Checking MCM8 releases on GitHub…");
+                    ClientRelease release = null;
+                    try { release = ClientRelease.latest(); }
+                    catch (IOException unavailable) { ModReloader.LOGGER.debug("MCM8 release check unavailable", unavailable); }
+                    if (required && (release == null || ClientRelease.newer(minimum, release.version())))
+                        throw new IOException("This server requires MCM8 " + minimum + " or newer. A compatible GitHub release is unavailable. Try again later.");
+                    if (release != null && release.shouldOffer(installed, required, deferred)) {
+                        ModReloader.LOGGER.info("[MCM8] GitHub client update available: {} to {}", installed, release.version());
+                        var offer = release;
+                        var policy = tx.safe(UPDATE + "automatic.txt");
+                        var attempt = tx.safe(UPDATE + "attempt.txt");
+                        boolean automatic = Files.isRegularFile(policy) && Files.size(policy) < 4096
+                                && Files.readString(policy).equals(endpoint.toString())
+                                && !(Files.isRegularFile(attempt) && Files.size(attempt) < 64 && Files.readString(attempt).equals(offer.version()));
+                        mc.execute(() -> {
+                            if (mc.screen != screen) return;
+                            boolean prism = Relauncher.canReopenForUpdate(mc.gameDirectory.toPath());
+                            var prompt = new ClientUpdateScreen(installed, offer.version(), data.ip, minimum, required, prism,
+                                    remember -> {
+                                        try {
+                                            Files.createDirectories(policy.getParent());
+                                            Files.writeString(attempt, offer.version());
+                                            if (remember) Files.writeString(policy, endpoint.toString());
+                                            var active = ModList.get().getModFileById("modreloader").getFile().getFilePath();
+                                            screen.installing = true;
+                                            screen.message = "Downloading and verifying MCM8 " + offer.version() + "…";
+                                            mc.setScreen(screen);
+                                            Relauncher.updateAndRejoin(mc, offer, active, data.ip, why -> error(mc, parent, why));
+                                        } catch (IOException | RuntimeException e) { error(mc, parent, e.getMessage()); }
+                                    }, () -> {
+                                        if (required) mc.setScreen(parent);
+                                        else {
+                                            deferred = offer.version();
+                                            begin(parent, mc, address, data, quickPlay, true);
+                                        }
+                                    }, () -> mc.setScreen(parent));
+                            if (automatic && prism) prompt.update(false);
+                            else mc.setScreen(prompt);
+                        });
+                        return;
+                    }
+                }
+                var manifest = PackManifest.parse(bytes);
+                var activeJar = ModList.get().getModFileById("modreloader").getFile().getFilePath().getFileName();
+                String reserved = "mods/" + activeJar;
+                if (manifest.files().stream().anyMatch(entry -> entry.id().equals("modreloader") || entry.target().equalsIgnoreCase(reserved))
+                        || state.files().stream().anyMatch(file -> file.target().equalsIgnoreCase(reserved)))
+                    throw new IOException("MCM8 updates itself from GitHub. Remove its JAR from this server's client pack.");
                 boolean sameServer = state.server().equals(endpoint.toString());
                 boolean optional = sameServer && state.optional();
                 List<PackManifest.Entry> changed = tx.changes(manifest, endpoint, optional);
@@ -112,6 +170,14 @@ public final class PackJoin {
             error(mc, mc.screen, failure.getMessage());
             return false;
         }
+    }
+
+    static boolean revokeUpdates(Minecraft mc) throws IOException {
+        return Files.deleteIfExists(new PackTransaction(mc.gameDirectory.toPath()).safe(UPDATE + "automatic.txt"));
+    }
+
+    private static String runtimeVersion() {
+        return ModList.get().getModContainerById("modreloader").orElseThrow().getModInfo().getVersion().toString();
     }
 
     private static void install(Minecraft mc, Screen parent, ServerAddress address, ServerData data,
@@ -170,6 +236,18 @@ public final class PackJoin {
             startupChecked = true;
             try {
                 var tx = new PackTransaction(mc.gameDirectory.toPath());
+                var ticket = tx.safe(UPDATE + "rejoin.txt");
+                if (Files.isRegularFile(ticket)) {
+                    var lines = Files.size(ticket) <= 4096 ? Files.readAllLines(ticket) : List.<String>of();
+                    Files.delete(ticket);
+                    if (lines.size() == 2 && lines.getFirst().equals(runtimeVersion()) && ServerAddress.isValidAddress(lines.get(1))) {
+                        String host = lines.get(1);
+                        Files.deleteIfExists(tx.safe(UPDATE + "attempt.txt"));
+                        ModReloader.LOGGER.info("[MCM8] Resuming server pack preflight after updating to {}", runtimeVersion());
+                        begin(mc.screen, mc, ServerAddress.parseString(host), new ServerData(host, host, ServerData.Type.OTHER), false);
+                        return;
+                    }
+                }
                 var file = tx.safe(RESUME);
                 if (Files.isRegularFile(file)) {
                     String address = Files.size(file) < 1024 ? Files.readString(file) : "";

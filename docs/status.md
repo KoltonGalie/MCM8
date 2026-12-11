@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Client self-update in 0.3.30
+
+MCM8 clients can update their own JAR from GitHub during pack preflight and resume the join. See the [release notes](releases/0.3.30.md).
+
 ### Operator restart in 0.3.29
 
 Dedicated servers can delegate a permission-checked, cancelable restart to a host supervisor. See [operator restart](guides/dedicated-server.md#operator-restart).

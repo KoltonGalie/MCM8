@@ -49,7 +49,7 @@ public final class PrismRelaunch {
     }
 
     static Path installWorker(Path directory) throws IOException {
-        for (Class<?> type : List.of(PrismRestartWorker.class, PrismRuntimeSwitch.class, PrismJavaSettings.class, UninstallWorker.class)) {
+        for (Class<?> type : List.of(PrismRestartWorker.class, PrismRuntimeSwitch.class, PrismJavaSettings.class, UninstallWorker.class, SelfUpdateWorker.class)) {
             copyWorkerClass(directory, type);
         }
         return directory;

@@ -164,6 +164,14 @@ Use `asset` entries for ZIP files directly inside `shaderpacks/` or `resourcepac
 
 Use `config` for admin-managed settings like the FTB Chunks or Diorama minimap. If an update would replace locally changed minimap settings, MCM8 asks for approval and backs up the previous file. Existing clients need 0.3.25 before joining via a manifest with the new kinds. The private staging manifest can use these kinds directly. The legacy admin import panel still needs corresponding support.
 
+## Client self-updates
+
+MCM8 0.3.30 and later checks its official GitHub releases after discovering a server pack and before syncing files. Keep MCM8 out of the client manifest. The updater checks the release asset's SHA-256, size, NeoForge mod ID, version and required client dependencies. A server can declare a minimum with a top-level field such as `"minimumMcm8Version": "0.3.30"`. Older clients without the updater cannot interpret that field.
+
+On Prism, **Update and rejoin** replaces the loaded JAR after Minecraft exits. **Later** continues the join when the update is optional, or returns to the previous screen if the server requires it. If GitHub is unavailable, compatible clients continue normally. Auto-updates require a separate opt-in for that pack endpoint. Revoke it with `/modreloader updates manual`.
+
+On other launchers, reopen the instance after the update to reconnect. The loaded filename is preserved. If the game fails to launch, close Minecraft and replace the MCM8 file in `mods/` with the matching `modreloader/self-update/update-*/previous.jar`. The job's `update.log` is in the same directory.
+
 ## Operator restart
 
 On dedicated servers, level-four operators and the console can run `/restart`. The server broadcasts a 60-second countdown and a warning at ten seconds. Use `/restart cancel` before the countdown ends. When it expires, MCM8 creates a request file at the absolute path configured in `MCM8_RESTART_REQUEST`. The supervisor consumes the file, stops the server gracefully and starts it again. A missing supervisor leaves the game running. The normal stop command still stops the server.

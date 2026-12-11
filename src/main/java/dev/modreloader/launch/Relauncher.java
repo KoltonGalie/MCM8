@@ -278,6 +278,48 @@ public final class Relauncher {
         });
     }
 
+    public static boolean canReopenForUpdate(Path game) {
+        return PrismRelaunch.launcher().flatMap(exe -> PrismRelaunch.instance(game, exe)).isPresent();
+    }
+
+    public static void updateAndRejoin(Minecraft mc, ClientRelease release, Path installed, String address, Consumer<String> failure) {
+        if (!RESTARTING.compareAndSet(false, true)) {
+            failure.accept("Another restart is in progress.");
+            return;
+        }
+        saveOptions(mc);
+        Path instance = mc.gameDirectory.toPath();
+        Thread.startVirtualThread(() -> {
+            try {
+                Path game = instance.toRealPath();
+                String name = installed.getFileName().toString();
+                if (!game.resolve("mods").resolve(name).equals(installed.toRealPath()))
+                    throw new IOException("The loaded MCM8 JAR must be directly in this instance's mods folder.");
+                String before = UninstallWorker.fingerprint(game, name);
+                Path job = Files.createTempDirectory(SelfUpdateWorker.directory(game), "update-");
+                Path stage = job.resolve("release.jar");
+                var versions = new java.util.HashMap<String,String>();
+                net.neoforged.fml.ModList.get().getMods().forEach(mod -> versions.put(mod.getModId(), mod.getVersion().toString()));
+                release.download(stage, versions);
+                ModReloader.LOGGER.info("[MCM8] Verified official client release {} for installation after exit", release.version());
+                Files.writeString(job.resolve("rejoin.txt"), release.version() + "\n" + address);
+                var command = new ArrayList<>(List.of(executable().toString(), "-cp", PrismRelaunch.installWorker(job).toString(),
+                        SelfUpdateWorker.class.getName(), Long.toString(ProcessHandle.current().pid()), job.toString(),
+                        name, before, release.sha256()));
+                PrismRelaunch.launcher().flatMap(exe -> PrismRelaunch.instance(game, exe)).ifPresent(i -> command.addAll(i.command()));
+                Process helper = new ProcessBuilder(command).directory(game.toFile()).redirectErrorStream(true)
+                        .redirectOutput(job.resolve("update.log").toFile()).start();
+                if (!awaitMarker(job.resolve("ready"), helper, 10)) {
+                    helper.destroy();
+                    throw new IOException("The MCM8 update helper could not start.");
+                }
+                mc.execute(mc::stop);
+            } catch (IOException | RuntimeException e) {
+                mc.execute(() -> { RESTARTING.set(false); failure.accept(e.getMessage()); });
+            }
+        });
+    }
+
     public static void uninstallAndQuit(Minecraft mc, String name, String hash, Consumer<String> failure) {
         if (!RESTARTING.compareAndSet(false, true)) {
             failure.accept("A restart is already in progress.");

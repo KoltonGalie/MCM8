@@ -38,6 +38,16 @@ public final class ClientCommands {
             return 1;
         }));
         CatalogCommands.attach(root);
+        root.then(Commands.literal("updates").then(Commands.literal("manual").executes(context -> {
+            try {
+                PackJoin.revokeUpdates(Minecraft.getInstance());
+                context.getSource().sendSuccess(() -> Component.literal("MCM8 will ask before updating."), false);
+                return 1;
+            } catch (java.io.IOException e) {
+                context.getSource().sendFailure(Component.literal("Could not save update preference."));
+                return 0;
+            }
+        })));
         root.then(Commands.literal("pack").then(Commands.literal("revoke").executes(context -> {
             if (!PackJoin.revoke(Minecraft.getInstance())) return 0;
             context.getSource().sendSuccess(() -> Component.literal("Revoked automatic server pack updates."), false);
