@@ -101,26 +101,45 @@ function detailPatch() {
   const nearby=[[-48,0],[48,0],[0,-48],[0,48]]
     .map(([dx,dz])=>savedHeight(x+dx,z+dz) ?? centerHeight);
   const relief=centerHeight===null ? 0 : Math.max(...nearby.map(h=>Math.abs(h-centerHeight)));
-  const budget=Math.min(96,Math.round(32+32*shallow+32*clamp((zoom-8)/8,0,1)+32*clamp(relief/36,0,1)));
+  const budget=Math.min(112,Math.round(32+32*shallow+48*clamp((zoom-8)/8,0,1)+32*clamp(relief/36,0,1)));
   const radius=Math.ceil(Math.sqrt(budget))+2;
   const candidates=[];
   for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
     const cx=centerX+dx, cz=centerZ+dz;
-    let score=Infinity;
+    let score=Infinity, nearestDepth=Infinity, rightDepth=Infinity, leftDepth=Infinity;
     for(const [sx,sz] of [[8,8],[2,2],[2,14],[14,2],[14,14]]) {
       const bx=cx*tileSize+sx, bz=cz*tileSize+sz;
       const rise=(savedHeight(bx,bz) ?? angleGround ?? 0)-(angleGround ?? 0);
-      const [px,py,factor]=project(bx,bz,rise);
+      const [px,py,factor,depth]=project(bx,bz,rise);
       if(factor<=0) continue;
       const u=(px-width/2)/width, v=(py-height/2)/height;
+      // A chunk can cross the screen edge even if all sample points are outside.
+      const reach=Math.min(.4, tileSize*lensZoom*factor/Math.min(width,height));
+      if(depth>=.015 && Math.abs(u)<=.5+reach && Math.abs(v)<=.5+reach) {
+        nearestDepth=Math.min(nearestDepth,depth);
+        if(u>=.2 && u<=.5+reach*.5) rightDepth=Math.min(rightDepth,depth);
+        if(u<=-.2 && u>=-.5-reach*.5) leftDepth=Math.min(leftDepth,depth);
+      }
       score=Math.min(score,Math.max(0,Math.abs(u)-.45)**2+Math.max(0,Math.abs(v)-.45)**2
         +.15*(u*u+v*v)+.002*(dx*dx+dz*dz));
     }
     const center=Math.abs(dx)<=1 && Math.abs(dz)<=1;
-    candidates.push({cx,cz,score:center ? -1 : score});
+    candidates.push({cx,cz,score:center ? -1 : score,nearestDepth,rightDepth,leftDepth,center});
   }
+  const selected=new Set(candidates.filter(c=>c.center));
+  const nearest=candidates.filter(c=>!c.center && Number.isFinite(c.nearestDepth))
+    .sort((a,b)=>a.nearestDepth-b.nearestDepth || a.score-b.score);
+  for(const side of ["leftDepth","rightDepth"]) {
+    const edge=nearest.filter(c=>Number.isFinite(c[side])).sort((a,b)=>a[side]-b[side]);
+    for(const chunk of edge.slice(0,Math.floor(budget/4))) selected.add(chunk);
+  }
+  for(const chunk of nearest.slice(0,Math.floor(budget/4))) selected.add(chunk);
   candidates.sort((a,b)=>a.score-b.score);
-  return candidates.slice(0,budget).map(({cx,cz})=>{
+  for(const chunk of candidates) {
+    if(selected.size===budget) break;
+    selected.add(chunk);
+  }
+  return [...selected].map(({cx,cz})=>{
     const key=viewKey(world,0,cx,cz);
     return {cx,cz,key,requestKey:"blocks:"+key,path:`blocks/${world}/${cx}/${cz}`};
   });
