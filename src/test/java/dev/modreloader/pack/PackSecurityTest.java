@@ -116,6 +116,31 @@ class PackSecurityTest {
     }
 
     @Test
+    void recoveryPreservesRewrittenConfigsAndProtectsChangedJars(@TempDir Path root) throws Exception {
+        var tx = new PackTransaction(root);
+        var journal = tx.safe("modreloader/pack/pending.json");
+        var changes = new java.util.ArrayList<java.util.Map<String,String>>();
+        for (String target : List.of("options.txt", "config/iris.properties", "config/ftbchunks-client.snbt", "mods/test.jar")) {
+            Path file = tx.safe(target);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "installed");
+            changes.add(java.util.Map.of("target", target, "next", PackHttp.hash(file)));
+            Files.writeString(file, "locally changed");
+        }
+        Files.writeString(journal, JSON.toJson(java.util.Map.of("state", PackTransaction.State.empty(), "changes", changes)));
+        assertThrows(IOException.class, tx::rollback);
+        assertTrue(Files.exists(journal));
+        assertEquals("locally changed", Files.readString(tx.safe("mods/test.jar")));
+        Files.writeString(tx.safe("mods/test.jar"), "installed");
+        tx.rollback();
+        tx.rollback();
+        assertFalse(Files.exists(journal));
+        assertFalse(Files.exists(tx.safe("mods/test.jar")));
+        for (String target : List.of("options.txt", "config/iris.properties", "config/ftbchunks-client.snbt"))
+            assertEquals("locally changed", Files.readString(tx.safe(target)));
+    }
+
+    @Test
     void reconnectRecoveryWaitsUntilTheGameStopsWritingConfigs(@TempDir Path root) throws Exception {
         String target = "config/simple-rpc/simple-rpc.toml";
         var transaction = new PackTransaction(root);
@@ -211,6 +236,10 @@ class PackSecurityTest {
         Files.writeString(file, reordered);
         assertTrue(tx.changes(pack, ORIGIN, false).isEmpty());
         assertFalse(tx.hasLocalMapConflict(List.of(item), prior));
+        Files.writeString(file, reordered.replace(first, first + "  \"minecraft:armadillo\": true\n"));
+        assertTrue(tx.changes(pack, ORIGIN, false).isEmpty());
+        Files.writeString(file, reordered.replace(first, first + "  \"minecraft:armadillo\": false\n"));
+        assertEquals(List.of(item), tx.changes(pack, ORIGIN, false));
         Files.writeString(file, reordered.replace("salmon\": false", "salmon\": true"));
         assertEquals(List.of(item), tx.changes(pack, ORIGIN, false));
         assertTrue(tx.hasLocalMapConflict(List.of(item), prior));

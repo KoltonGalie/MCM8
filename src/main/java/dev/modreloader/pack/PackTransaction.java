@@ -99,7 +99,9 @@ public final class PackTransaction {
         if (!Files.isRegularFile(original) || Files.size(original) > 1024 * 1024
                 || !expected.equals(hash(original))) return false;
         try {
-            return normalizedIconOrder(path).equals(normalizedIconOrder(original));
+            var baseline = Files.readAllLines(original);
+            var pinnedLines = new HashSet<>(baseline);
+            return normalizedIconOrder(Files.readAllLines(path), pinnedLines).equals(normalizedIconOrder(baseline, pinnedLines));
         } catch (java.nio.charset.CharacterCodingException invalidText) {
             return false;
         }
@@ -107,8 +109,7 @@ public final class PackTransaction {
 
     // FTB Chunks writes this boolean map in registry iteration order on each launch.
     // Only reorder unique icon keys. Other settings, duplicates and comments retain their order.
-    private static List<String> normalizedIconOrder(Path path) throws IOException {
-        List<String> lines = Files.readAllLines(path);
+    private static List<String> normalizedIconOrder(List<String> lines, Set<String> pinnedLines) {
         for (int i = 0; i < lines.size(); i++) {
             if (!lines.get(i).strip().equals("entity_icon: {")) continue;
             int start = i + 1;
@@ -120,8 +121,11 @@ public final class PackTransaction {
                 end++;
             }
             if (end < lines.size() && lines.get(end).strip().equals("}")) {
-                lines.subList(start, end).sort(String::compareTo);
-                i = end;
+                var icons = lines.subList(start, end);
+                // New entity types may add enabled icons absent from the server's preset.
+                icons.removeIf(line -> line.stripTrailing().endsWith(": true") && !pinnedLines.contains(line));
+                icons.sort(String::compareTo);
+                i = start + icons.size();
             }
         }
         return lines;
@@ -286,6 +290,10 @@ public final class PackTransaction {
                 Path target = safe(change.target());
                 String current = hash(target);
                 if (Objects.equals(current, change.previous())) continue;
+                // The game and its config watchers may rewrite preferences during shutdown.
+                // Leave those local edits in place. A retry will still use normal conflict checks.
+                if (current != null && !Objects.equals(current, change.next())
+                        && (change.target().equals("options.txt") || change.target().startsWith("config/"))) continue;
                 if (!Objects.equals(current, change.next()))
                     throw new IOException("Cannot restore a file changed outside MCM8: " + change.target());
                 if (change.previous() == null) Files.delete(target);

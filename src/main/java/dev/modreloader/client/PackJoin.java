@@ -122,6 +122,18 @@ public final class PackJoin {
                     }
                 }
                 var manifest = PackManifest.parse(bytes);
+                if (Files.exists(tx.safe("modreloader/pack/pending.json"))) {
+                    mc.execute(() -> {
+                        if (mc.screen != screen) return;
+                        mc.setScreen(new ConfirmScreen(recover -> {
+                            if (recover) restoreAfterExit(mc, parent);
+                            else mc.setScreen(parent);
+                        }, Component.literal("Previous pack install was interrupted"),
+                                Component.literal("Restore the previous pack, then reopen this instance and join again. Locally edited configs are kept."),
+                                Component.literal("Review recovery"), Component.literal("Later")));
+                    });
+                    return;
+                }
                 var activeJar = ModList.get().getModFileById("modreloader").getFile().getFilePath().getFileName();
                 String reserved = "mods/" + activeJar;
                 if (manifest.files().stream().anyMatch(entry -> entry.id().equals("modreloader") || entry.target().equalsIgnoreCase(reserved))

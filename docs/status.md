@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Pack recovery in 0.3.31
+
+Rollback preserves rewritten settings and clears completed transactions. A subsequent join offers recovery for an interrupted transaction. See the [release notes](releases/0.3.31.md).
+
 ### Client self-update in 0.3.30
 
 MCM8 clients can update their own JAR from GitHub during pack preflight and resume the join. See the [release notes](releases/0.3.30.md).
