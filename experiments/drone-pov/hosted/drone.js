@@ -91,6 +91,14 @@ function closeDrone(){
 element("drone-close").addEventListener("click",closeDrone);
 
 let footageBusy=false;
+function invalidateOldCameraFrame(){
+  const out=element("drone-scene");
+  if(!out.dataset.lens)return;
+  if(out.dataset.lens===currentDronePose(true) && out.dataset.viewport===width+","+height)return;
+  out.getContext("2d").clearRect(0,0,out.width,out.height);
+  delete out.dataset.lens;
+  element("scene-info").textContent="Updating camera view...";
+}
 function cameraActive(){return !document.hidden && !element("drone-panel").hidden;}
 setInterval(async()=>{
   if(footageBusy || !cameraActive())return;
@@ -114,7 +122,7 @@ setInterval(async()=>{
       const dw=image.width*ratio,dh=image.height*ratio;
       g.fillStyle="#101a16";g.fillRect(0,0,w,h);
       g.drawImage(image,(w-dw)/2,(h-dh)/2,dw,dh);
-      out.dataset.lens=pose;info.textContent="Live camera";
+      out.dataset.viewport=width+","+height;out.dataset.lens=pose;info.textContent="Live camera";
     }finally{image.close();}
   }catch{if(cameraActive()){info.textContent="Camera connection interrupted";g.clearRect(0,0,out.width,out.height);}}
   finally{footageBusy=false;}
