@@ -4,9 +4,12 @@ function closeZoomWeight(scale) {
   return t*t*(3-2*t);
 }
 function perspectiveFocal(scale=zoom) {
-  const distance=8+Math.log(72/scale)/Math.log(1.18);
-  const closeFocal=Math.SQRT2*scale*distance;
-  return (focal||1)*(1-closeZoomWeight(scale))+closeFocal*closeZoomWeight(scale);
+  // Distance is measured in blocks. Resizing a pane changes its field of
+  // view, while the physical drone stays at the same world coordinates.
+  const step=1/Math.log(1.18), transition=24;
+  const closeDistance=6+step*Math.log(72/Math.max(scale,transition));
+  const distance=closeDistance+step*Math.max(0,transition/scale-1);
+  return Math.SQRT2*scale*distance;
 }
 
 function zoomAt(multiplier, px, py, endX=px, endY=py) {
