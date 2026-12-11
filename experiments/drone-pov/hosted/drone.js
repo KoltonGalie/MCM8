@@ -27,6 +27,7 @@ setInterval(signalMapCamera,2000);
 element("drone-preview")?.addEventListener("click",()=>{
   if(!element("drone-panel").hidden){closeDrone();return;}
   element("drone-panel").hidden=false;
+  resize();
   element("drone-preview").setAttribute("aria-expanded","true");
   element("scene-info").textContent="Connecting to camera...";
   element("drone-scene").getContext("2d").clearRect(0,0,element("drone-scene").width,element("drone-scene").height);
@@ -35,6 +36,7 @@ element("drone-preview")?.addEventListener("click",()=>{
 function closeDrone(){
   delete element("drone-scene").dataset.lens;
   element("drone-panel").hidden=true;
+  resize();
   element("drone-preview").setAttribute("aria-expanded","false");
   element("drone-preview").focus();
   renderDuringMotion();

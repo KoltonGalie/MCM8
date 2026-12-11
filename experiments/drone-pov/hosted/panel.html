@@ -1,5 +1,8 @@
-  <aside id="drone-panel" aria-label="Drone camera" hidden>
-    <div><strong>Drone View</strong><button type="button" id="drone-close" aria-label="Close Drone View">✕</button></div>
-    <canvas id="drone-scene" width="384" height="216"></canvas><small id="scene-info"></small>
+<aside id="drone-panel" aria-label="Drone camera" hidden>
+  <canvas id="drone-scene" width="384" height="216" aria-label="Live view from the Minecraft camera"></canvas>
+  <div class="drone-tools">
+    <strong>Drone View</strong><small id="scene-info"></small>
     <button id="drone-center" type="button">Locate camera</button>
-  </aside>
+    <button id="drone-close" type="button" aria-label="Close Drone View">Close</button>
+  </div>
+</aside>
