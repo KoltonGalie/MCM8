@@ -418,7 +418,7 @@ globalThis.MCM8Players = (() => {
       cos=Math.cos(radians);sin=Math.sin(radians);seated=-5;
     }
     const armor=activity.armor || [];
-    function wear(slot,x,y,z,w,h,d,u,v,inflate,mirror=false) {
+    function wear(slot,x,y,z,w,h,d,u,v,inflate,mirror=false,project=point) {
       const id=armor[slot];
       if (!id) return;
       const [ns,path]=id.split(":");
@@ -426,7 +426,7 @@ globalThis.MCM8Players = (() => {
       const keys=activity.armorLayers?.[slot] ?? [ns+":textures/models/armor/"+base+"_layer_"+(slot===1?2:1)+".png"];
       for (const key of keys) {
         fabric=MCM8Textures.equipment("armor",key,redraw);
-        if (fabric) box(x,y,z,w,h,d,u,v,inflate,mirror);
+        if (fabric) box(x,y,z,w,h,d,u,v,inflate,mirror,project);
       }
       fabric=skin;
     }
@@ -479,9 +479,16 @@ globalThis.MCM8Players = (() => {
     hand(false);
     part(-4,12,8,12,16,16,16,32);
     hand(true);
-    box(-4,24,-4,8,8,8,0,0);
-    box(-4,24,-4,8,8,8,32,0,.28);
-    wear(3,-4,24,-4,8,8,8,0,0,1);
+    const turn=((activity.headYaw ?? yaw)-yaw)*Math.PI/180;
+    const tilt=(activity.pitch ?? 0)*Math.PI/180;
+    const headPoint=(x,y,z)=>{
+      const up=(y-24)*Math.cos(tilt)-z*Math.sin(tilt);
+      const forward=(y-24)*Math.sin(tilt)+z*Math.cos(tilt);
+      return point(x*Math.cos(turn)-forward*Math.sin(turn),24+up,x*Math.sin(turn)+forward*Math.cos(turn));
+    };
+    box(-4,24,-4,8,8,8,0,0,0,false,headPoint);
+    box(-4,24,-4,8,8,8,32,0,.28,false,headPoint);
+    wear(3,-4,24,-4,8,8,8,0,0,1,false,headPoint);
     wear(2,-4,12,-2,8,12,4,16,16,1);
     wear(1,-4,12,-2,8,12,4,16,16,.5);
     for (const x of [-4,0]) for (const slot of [1,0]) {
@@ -521,7 +528,7 @@ globalThis.MCM8Players = (() => {
         const p=plainSkin.getContext("2d");p.fillStyle="#526e7d";p.fillRect(0,16,64,16);
         for (const dx of [0,8,16,24]) p.drawImage(defaultFace(),dx,8);
       }
-      const yaw=Number.isFinite(player.yaw) ? player.yaw : 0;
+      const yaw=player.activity?.bodyYaw ?? player.yaw ?? 0;
       drawModel(g,skin || plainSkin,skins.get(player.skin)?.slim,yaw,px,py,zoom,camera || flatCamera,redraw,player.activity);
       if (player.activity?.swinging || player.activity?.paddles) animate(redraw);
     } else if (showSkin) {

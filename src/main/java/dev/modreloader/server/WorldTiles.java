@@ -59,7 +59,8 @@ final class WorldTiles {
         BuiltInRegistries.BLOCK.entrySet().forEach(entry -> {
             try {
                 var state = entry.getValue().defaultBlockState();
-                if (state.isAir() || (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE
+                if (entry.getValue() instanceof net.minecraft.world.level.block.SignBlock) openModels.add(entry.getKey().location().toString());
+                else if (state.isAir() || (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE
                         && state.getFluidState().isEmpty())) invisible.add(entry.getKey().location().toString());
                 // Crossed plants have visible artwork but leave a clear path to the supporting terrain.
                 if (state.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL

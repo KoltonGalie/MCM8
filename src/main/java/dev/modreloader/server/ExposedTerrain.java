@@ -16,7 +16,7 @@ final class ExposedTerrain {
     private static final int BORDER = 8, WIDTH = 16 + 2 * BORDER, AREA = WIDTH * WIDTH;
     private static final int MAX_FACE_INTS = 4 * 32768;
 
-    record Decoded(int[] heights, Map<Integer, Section> sections) {}
+    record Decoded(int[] heights, Map<Integer, Section> sections, Map<Integer,MapSign> signs) {}
 
     static final class Section {
         final String[] names;
@@ -84,14 +84,14 @@ final class ExposedTerrain {
             var tag = tags.getCompound(i);
             sections.put((int) tag.getByte("Y"), new Section(tag, invisible, open));
         }
-        return new Decoded(heights, sections);
+        return new Decoded(heights, sections, MapSign.read(chunk));
     }
 
     @FunctionalInterface interface Color {
         int get(String name, CompoundTag biomes, int index);
     }
 
-    record Tile(int[] heights, int[] colors, String materials, int[] faces, String[] palette, int[] faceStates, int[] backFaces) {}
+    record Tile(int[] heights, int[] colors, String materials, int[] faces, String[] palette, int[] faceStates, int[] backFaces, Map<Integer,MapSign> signs) {}
 
     // Each visible voxel has four integers: column, saved Y, exposed directions + material, RGB.
     // The client draws in column depth order and from bottom to top inside each column.
@@ -121,6 +121,7 @@ final class ExposedTerrain {
         int[] faceStates = new int[faces.length / 4];
         int[] backFaces = new int[faceStates.length];
         var palette = new LinkedHashMap<String,Integer>();
+        var signs = new HashMap<Integer,MapSign>();
         int used = 0;
         boolean overflow = false;
         var above = new byte[AREA];
@@ -189,6 +190,11 @@ final class ExposedTerrain {
                     faceStates = Arrays.copyOf(faceStates, faceStates.length * 2);
                     backFaces = Arrays.copyOf(backFaces, faceStates.length);
                 }
+                if (name.endsWith("_sign")) {
+                    int key=y*256+p;
+                    var sign=center.signs().get(key);
+                    if(sign!=null) signs.put(key,sign);
+                }
                 backFaces[used / 4] = back;
                 faceStates[used / 4] = palette.computeIfAbsent(section.stateKeys[states[i]], key -> palette.size());
                 faces[used++] = p;
@@ -200,7 +206,7 @@ final class ExposedTerrain {
         }
         return new Tile(renderedHeights, colors, new String(materials),
                 overflow ? null : Arrays.copyOf(faces, used), overflow ? null : palette.keySet().toArray(String[]::new),
-                overflow ? null : Arrays.copyOf(faceStates, used / 4), overflow ? null : Arrays.copyOf(backFaces, used / 4));
+                overflow ? null : Arrays.copyOf(faceStates, used / 4), overflow ? null : Arrays.copyOf(backFaces, used / 4),overflow ? Map.of() : signs);
     }
 
     private static boolean visibleSide(byte[] layer, byte[] above, byte[] heights, int height, int neighbor) {

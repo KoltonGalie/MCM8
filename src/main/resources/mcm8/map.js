@@ -2,6 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
+MCM8Signs.install(canvas);
 const ctx = canvas.getContext('2d');
 const icons = {spawn:'⚑', base:'⌂', portal:'◈', town:'▦', landmark:'★', player:'👤'};
 const layerNames = {spawn:'World spawn', base:'Bases', portal:'Portals', town:'Towns',
@@ -80,7 +81,7 @@ function cells(tiles, step) {
             if (rgb === 0 && !blocks?.length) continue;
             const x = tile.x * 16 * step + (p & 15) * step;
             const z = tile.z * 16 * step + (p >> 4) * step;
-            result.set(x + ',' + z, {x,z,y:tile.heights[p],rgb,blocks,signature:tile.signatures?.[p]});
+            result.set(x + ',' + z, {x,z,y:tile.heights[p],rgb,blocks,signs:tile.signs,column:p,signature:tile.signatures?.[p]});
         }
     }
     return result;
@@ -93,6 +94,7 @@ function draw() {
 
 function drawFrame() {
     frame = null;
+    MCM8Signs.begin();
     const ratio = Math.min(2, window.devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight;
     const width = Math.round(w * ratio), height = Math.round(h * ratio);
     if (canvas.width !== width || canvas.height !== height) {
@@ -145,6 +147,8 @@ function drawFrame() {
                 MCM8Players.paintUntil(group,cell.blocks[i]);
                 const by=cell.blocks[i]-base, flags=cell.blocks[i+1], color=cell.blocks[i+2];
                 const [px,py]=project(x,z,by), lightAt=by===top ? light : 1;
+                const sign=cell.signs?.[cell.blocks[i]*256+cell.column];
+                if(sign) { MCM8Signs.draw(ctx,cell.blocks[i+3],sign,(dx,dz,dy)=>project(x+dx,z+dz,by+dy));continue; }
                 if (MCM8Textures.paint(ctx,cell.blocks[i+3],flags,color,px,py,size,camera,lightAt,draw)) continue;
                 const rise=state.zoom*camera.rise;
                 const wall=rise*MCM8Camera.blockHeight(cell.blocks[i+3]);
@@ -813,3 +817,15 @@ async function boot() {
 }
 
 boot().catch(() => { $('status').value = 'Map unavailable'; });
+
+// A tab owns one short-lived camera. Background tabs and historical playback do not broadcast.
+const cameraBytes=crypto.getRandomValues(new Uint8Array(16));
+const cameraHex=Array.from(cameraBytes,b=>b.toString(16).padStart(2,"0")).join("");
+const cameraId=[cameraHex.slice(0,8),cameraHex.slice(8,12),cameraHex.slice(12,16),cameraHex.slice(16,20),cameraHex.slice(20)].join("-");
+setInterval(()=>{
+    if(document.hidden || state.history) return;
+    const [dim,cx,cz,bearing,pitch]=[state.dimensions[state.dimension]?.id, state.x, state.z, state.camera.bearing, state.angled ? state.camera.pitch : 90];
+    if(!dim) return;
+    const view=[cameraId,dim,...[cx,cz,bearing,pitch].map(Math.round)].join(",");
+    fetch("./camera",{headers:{"X-MCM8-Camera":view},cache:"no-store",signal:AbortSignal.timeout(1500)}).catch(()=>{});
+},2000);

@@ -21,13 +21,14 @@ import java.util.concurrent.*;
 
 final class MapWeb implements AutoCloseable {
     private record Player(UUID id, String name, double x, double z, String dimension, String skin, float yaw, Activity activity) {}
-    private record Activity(double y, int cover, boolean swinging, boolean leftHanded, String mainHand,
+    private record Activity(float bodyYaw, float headYaw, float pitch, double y, int cover, boolean swinging, boolean leftHanded, String mainHand,
                             String offHand, List<String> armor, List<List<String>> armorLayers, String boat, float boatYaw, int paddles) {}
     private record Live(int online, List<Player> players) {}
     private record OverviewKey(String dimension, int x, int z, int lod) {}
     private record Cached(long until, byte[] bytes) {}
     private static final Gson JSON = new Gson();
     private static final byte[] EMPTY = new byte[0];
+    private final MapCameras cameras = new MapCameras();
     private final WorldTiles tiles;
     private final MapLayers layers;
     private final byte[] layerScript;
@@ -54,7 +55,10 @@ final class MapWeb implements AutoCloseable {
         this.access = access;
         this.password = password;
         page = resource("/mcm8/map.html");
-        script = resource("/mcm8/map.js");
+        var scripts = new java.io.ByteArrayOutputStream();
+        scripts.write(resource("/mcm8/signs.js"));
+        scripts.write(resource("/mcm8/map.js"));
+        script = scripts.toByteArray();
         textureScript = resource("/mcm8/face-textures.js");
         positions = Boolean.parseBoolean(options.getProperty("map.players", "false"));
         saveEdits = Boolean.parseBoolean(options.getProperty("map.liveSaveEdits", "true"));
@@ -94,6 +98,7 @@ final class MapWeb implements AutoCloseable {
 
     void tick(MinecraftServer server) {
         layers.tick(server);
+        if (server.getTickCount() % 10 == 0) cameras.tick(server);
         if (server.getTickCount() % 20 == 0 && server.getAverageTickTimeNanos() < TimeUnit.MILLISECONDS.toNanos(40) && !edited.isEmpty()) {
             var key = edited.removeFirst();
             var level = server.getLevel(key.level());
@@ -188,6 +193,11 @@ final class MapWeb implements AutoCloseable {
                     case "/map/dimensions" -> json(tiles.dimensions());
                     case "/map/layers" -> json(layers.capabilities());
                     case "/map/online" -> json(Map.of("online", live.online(), "positions", positions));
+                    case "/map/camera" -> {
+                        cameras.heartbeat(exchange.getRequestHeaders().getFirst("X-MCM8-Camera"), System.nanoTime());
+                        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                        yield EMPTY;
+                    }
                     case "/map/players" -> json(visible());
                     case "/map/landmarks" -> json(landmarks == null ? List.of() : landmarks.pins());
                     case "/map/history" -> json(Map.of("available", true));
@@ -299,7 +309,7 @@ final class MapWeb implements AutoCloseable {
                         .map(layer -> layer.texture(inner).toString()).toList());
             } else armorLayers.add(List.of());
         }
-        var activity = new Activity(player.getY(), cover, player.swinging,
+        var activity = new Activity(player.yBodyRot, player.getYHeadRot(), player.getXRot(), player.getY(), cover, player.swinging,
                 player.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT,
                 item(player.getMainHandItem()), item(player.getOffhandItem()), List.copyOf(armor), List.copyOf(armorLayers),
                 boat == null ? "" : boat.getVariant().getName(), boat == null ? 0 : boat.getYRot(),
