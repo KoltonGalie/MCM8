@@ -64,7 +64,7 @@ public final class PackTransaction {
             if (entry.config() && !configAllowed(entry.target()))
                 throw new IOException("Allow this config locally before syncing: " + entry.target());
             Path path = safe(entry.target());
-            if (!entry.sha256().equals(hash(path))) out.add(entry);
+            if (!matchesInstalled(entry.target(), path, entry.sha256())) out.add(entry);
         }
         return out;
     }
@@ -91,12 +91,53 @@ public final class PackTransaction {
                 || PackManifest.FTB_CHUNKS_CONFIG.equals(entry.target()));
     }
 
+    private boolean matchesInstalled(String relative, Path path, String expected) throws IOException {
+        if (expected.equals(hash(path))) return true;
+        if (!PackManifest.FTB_CHUNKS_CONFIG.equals(relative) || !Files.isRegularFile(path)
+                || Files.size(path) > 1024 * 1024) return false;
+        Path original = staged(expected);
+        if (!Files.isRegularFile(original) || Files.size(original) > 1024 * 1024
+                || !expected.equals(hash(original))) return false;
+        try {
+            return normalizedIconOrder(path).equals(normalizedIconOrder(original));
+        } catch (java.nio.charset.CharacterCodingException invalidText) {
+            return false;
+        }
+    }
+
+    // FTB Chunks writes this boolean map in registry iteration order on each launch.
+    // Only reorder unique icon keys. Other settings, duplicates and comments retain their order.
+    private static List<String> normalizedIconOrder(Path path) throws IOException {
+        List<String> lines = Files.readAllLines(path);
+        for (int i = 0; i < lines.size(); i++) {
+            if (!lines.get(i).strip().equals("entity_icon: {")) continue;
+            int start = i + 1;
+            Set<String> keys = new HashSet<>();
+            int end = start;
+            while (end < lines.size()) {
+                var match = ICON_SETTING.matcher(lines.get(end));
+                if (!match.matches() || !keys.add(match.group(1))) break;
+                end++;
+            }
+            if (end < lines.size() && lines.get(end).strip().equals("}")) {
+                lines.subList(start, end).sort(String::compareTo);
+                i = end;
+            }
+        }
+        return lines;
+    }
+
+    private static final java.util.regex.Pattern ICON_SETTING =
+            java.util.regex.Pattern.compile("\\s*\"([a-z0-9_.-]+:[a-z0-9_./-]+)\"\\s*:\\s*(?:true|false)\\s*");
+
     public boolean hasLocalMapConflict(List<PackManifest.Entry> changes, State previous) throws IOException {
         for (var entry : changes) {
             if (!mapSettings(entry)) continue;
-            String digest = hash(safe(entry.target()));
-            if (digest != null && previous.files().stream().noneMatch(old -> old.id().equals(entry.id())
-                    && old.target().equals(entry.target()) && old.sha256().equals(digest))) return true;
+            Path path = safe(entry.target());
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue;
+            Owned old = previous.files().stream().filter(f -> f.id().equals(entry.id())
+                    && f.target().equals(entry.target())).findFirst().orElse(null);
+            if (old == null || !matchesInstalled(entry.target(), path, old.sha256())) return true;
         }
         return false;
     }
@@ -122,7 +163,7 @@ public final class PackTransaction {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !entry.optionDefaults()) {
                 Owned old = owned.get(entry.id());
                 if (!(replaceLocalMapSettings && mapSettings(entry))
-                        && (old == null || !safe(old.target()).equals(target) || !old.sha256().equals(hash(target))))
+                        && (old == null || !safe(old.target()).equals(target) || !matchesInstalled(entry.target(), target, old.sha256())))
                     throw new IOException("Conflicts with an unmanaged or locally changed file: " + entry.target());
             }
         }

@@ -190,6 +190,35 @@ class PackSecurityTest {
         catch (IOException failure) { return failure.getMessage(); }
     }
 
+    @Test
+    void ftbIconOrderDoesNotTriggerReinstallButLocalEditsStillDo(@TempDir Path root) throws IOException {
+        String first = "  \"minecraft:cow\": true\n";
+        String second = "  \"minecraft:salmon\": false\n";
+        String original = "entity_icon: {\n" + first + second + "}\nenabled: false\n";
+        String reordered = "entity_icon: {\n" + second + first + "}\nenabled: false\n";
+        String target = PackManifest.FTB_CHUNKS_CONFIG;
+        Path file = root.resolve(target);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, original);
+        String digest = PackHttp.hash(file);
+        var tx = new PackTransaction(root);
+        Path staged = root.resolve("modreloader/pack/staged-" + digest);
+        Files.copy(file, staged);
+        var item = entry("config", target, ORIGIN.toString(), digest, Files.size(file));
+        var pack = manifest(item);
+        var prior = new PackTransaction.State(ORIGIN.toString(), pack.revision(),
+                List.of(new PackTransaction.Owned(item.id(), target, digest)), false, false);
+        Files.writeString(file, reordered);
+        assertTrue(tx.changes(pack, ORIGIN, false).isEmpty());
+        assertFalse(tx.hasLocalMapConflict(List.of(item), prior));
+        Files.writeString(file, reordered.replace("salmon\": false", "salmon\": true"));
+        assertEquals(List.of(item), tx.changes(pack, ORIGIN, false));
+        assertTrue(tx.hasLocalMapConflict(List.of(item), prior));
+        Files.writeString(file, reordered);
+        Files.writeString(staged, reordered);
+        assertEquals(List.of(item), tx.changes(pack, ORIGIN, false));
+    }
+
     private static PackManifest.Entry entry(String kind, String target, String url, String hash, long size) {
         return new PackManifest.Entry("test", kind, target, url, hash, size, "1");
     }

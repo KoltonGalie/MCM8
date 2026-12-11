@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Repeat joins in 0.3.27
+
+MCM8 recognizes reordered FTB Chunks entity icon settings when the cached original still matches the manifest digest. Changing an icon setting still triggers a config review. A full NeoForge 21.1.265 client rejoined a dedicated server after FTB Chunks rewrote the file, with zero files to download or relaunch for.
+
 ### Smoother terrain and snow layers in 0.3.26
 
 The bundled and hosted viewers retain available live terrain while replacement tiles load. Close-up Angled views use saved snow layer heights and expose edges alongside shallower snow.
