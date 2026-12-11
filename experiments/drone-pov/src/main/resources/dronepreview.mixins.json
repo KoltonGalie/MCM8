@@ -1,1 +1,1 @@
-{"required":true,"minVersion":"0.8","package":"dev.mcm8.drone.mixin","compatibilityLevel":"JAVA_21","client":["DroneTargetMixin"],"injectors":{"defaultRequire":1}}
+{"required":true,"minVersion":"0.8","package":"dev.mcm8.drone.mixin","compatibilityLevel":"JAVA_21","client":["DroneTargetMixin","PilotCameraMixin","PilotCaptureMixin"],"injectors":{"defaultRequire":1}}

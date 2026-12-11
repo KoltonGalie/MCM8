@@ -9,3 +9,7 @@ Without an active shader pack, the panel shows a 640 × 360 Minecraft camera at 
 Frames stay on the renderer PC at loopback port 18963. Only the Goofy Sux public and admin map origins can embed the local page. The Goofy Sux heartbeat carries the camera coordinates and session ID. It contains no images. Closing Minecraft stops the local renderer.
 
 Build with Java 21 from the repository root using `gradlew -p experiments/drone-pov build`. This experimental companion is distributed separately from MCM8.
+
+Version 0.1.2 adds an optional **Minecraft client** source inside Drone View. Run `/dronepreview pilot` on the renderer instance to let the panel use its actual gameplay camera, including active shader and entity renderers. The pilot view captures world frames before the HUD. Use `/dronepreview on` to restore the independent preview, or `/dronepreview off` to disable capture. Browser and client must run on the same machine for this loopback mode. A public remote footage relay is not part of this release.
+
+The default **Server scene** uses the hosted map’s terrain and permitted live overlays. It works with the renderer offline. The browser supplies its lens to MCM8 0.3.33, and the server model expires 90 seconds after its last heartbeat.

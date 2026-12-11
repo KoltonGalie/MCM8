@@ -71,6 +71,11 @@ public final class ServerBootstrap {
      * dedicated-server entry is separate from the client one because the client
      * list references client-only classes.
      */
+    public static void signUpdated(net.minecraft.world.level.block.entity.SignBlockEntity sign) {
+        var map = ServerWeb.map();
+        if (map != null) map.edited(sign.getLevel(), sign.getBlockPos());
+    }
+
     private static void mapEdit(net.neoforged.neoforge.event.level.BlockEvent event) {
         var map = ServerWeb.map();
         if (map != null) map.edited(event.getLevel(), event.getPos());

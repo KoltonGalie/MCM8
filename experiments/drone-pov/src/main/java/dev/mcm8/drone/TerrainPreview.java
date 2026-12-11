@@ -18,8 +18,8 @@ final class TerrainPreview {
     record Scene(Material[] blocks,int[] colors,double x,double y,double z,double yaw,double tilt,int sky) {}
     private final Map<TextureAtlasSprite,int[]> textures=new IdentityHashMap<>();
 
-    Scene snapshot(Minecraft mc,double eyeX,double eyeY,double eyeZ,double yaw,double tilt) {
-        int ox=(int)Math.floor(eyeX)-HALF,oy=(int)Math.floor(eyeY)-HALF,oz=(int)Math.floor(eyeZ)-HALF;
+    Scene snapshot(Minecraft mc,double eyeX,double eyeY,double eyeZ,int targetX,double targetY,int targetZ,double yaw,double tilt) {
+        int ox=targetX-HALF,oy=(int)Math.floor(targetY)-HALF,oz=targetZ-HALF;
         var blocks=new Material[SIZE*SIZE*SIZE];
         var colors=new int[blocks.length];
         var palette=new IdentityHashMap<BlockState,Material>();
@@ -74,8 +74,16 @@ final class TerrainPreview {
         image.setRGB(0,0,WIDTH,HEIGHT,rgb,0,WIDTH);
         return image;
     }
+    private static double entry(double origin,double direction){
+        if(Math.abs(direction)<1e-12)return origin>=0 && origin<SIZE?0:Double.POSITIVE_INFINITY;
+        return ((direction>0?0:SIZE)-origin)/direction;
+    }
     private static int trace(Scene s,double dx,double dy,double dz){
-        int x=(int)s.x,y=(int)s.y,z=(int)s.z;
+        double start=Math.max(0,Math.max(entry(s.x,dx),Math.max(entry(s.y,dy),entry(s.z,dz))));
+        if(!Double.isFinite(start)) return s.sky;
+        start+=1e-7;
+        int x=(int)Math.floor(s.x+dx*start),y=(int)Math.floor(s.y+dy*start),z=(int)Math.floor(s.z+dz*start);
+        if(x<0||x>=SIZE||y<0||y>=SIZE||z<0||z>=SIZE)return s.sky;
         int sx=dx<0?-1:1,sy=dy<0?-1:1,sz=dz<0?-1:1;
         double ix=1/Math.max(1e-12,Math.abs(dx)),iy=1/Math.max(1e-12,Math.abs(dy)),iz=1/Math.max(1e-12,Math.abs(dz));
         double tx=(sx>0?x+1-s.x:s.x-x)*ix,ty=(sy>0?y+1-s.y:s.y-y)*iy,tz=(sz>0?z+1-s.z:s.z-z)*iz;

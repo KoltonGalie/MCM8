@@ -3,7 +3,7 @@ loaderVersion="[4,)"
 license="GPL-3.0-only"
 [[mods]]
 modId="dronepreview"
-version="0.1.1"
+version="0.1.2"
 displayName="MCM8 Drone View Preview"
 [[mixins]]
 config="dronepreview.mixins.json"
