@@ -7,7 +7,7 @@ function currentDronePose(exact=false) {
   const pose=[worlds[world].id,Math.round(x),Math.round(z),exact?camera.bearing.toFixed(4):Math.round(camera.bearing),style==="angled"?(exact?camera.pitch.toFixed(4):Math.round(camera.pitch)):90];
   if(style==="angled"){
     if(angleGround===null || !focal || !zoom)return null;
-    const distance=referenceFocal()/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
+    const distance=cameraDistance(), tilt=camera.pitch*Math.PI/180;
     const run=distance*Math.cos(tilt)/Math.SQRT2;
     const lens=[x+camera.dx*run,angleGround+1+distance*Math.sin(tilt),z+camera.dz*run];
     if(lens.some(v=>!Number.isFinite(v)) || Math.abs(lens[1])>8192)return null;

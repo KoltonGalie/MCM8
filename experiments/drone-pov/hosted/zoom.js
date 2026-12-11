@@ -20,9 +20,36 @@ function perspectiveFocal(scale=zoom) {
   return height/(2*Math.tan(halfAngle));
 }
 
+// Preserve the target and lens when terrain forces the camera farther back.
+let clearanceKey="", clearanceMinimum=0;
+function cameraDistance(scale=zoom) {
+  const requested=referenceFocal(scale)/(Math.SQRT2*scale);
+  if(angleGround===null || archive.enabled || style!=="angled") return requested;
+  const key=[world,x,z,camera.bearing,camera.pitch,angleGround,geometryVersion,requested].join("/");
+  if(key!==clearanceKey) {
+    clearanceKey=key;
+    clearanceMinimum=requested;
+    const pitch=camera.pitch*Math.PI/180;
+    const sin=Math.sin(pitch), run=Math.cos(pitch)/Math.SQRT2;
+    const clearance=4;
+    // Walk beyond the requested camera until there is room above saved terrain.
+    for(let distance=requested;distance<=clearanceMinimum+2 && distance<requested+256;distance+=1) {
+      const bx=x+camera.dx*run*distance, bz=z+camera.dz*run*distance;
+      for(const [dx,dz] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
+        const elevation=savedHeight(bx+dx,bz+dz);
+        if(elevation!==null && elevation+clearance>angleGround+1+sin*distance) {
+          clearanceMinimum=Math.max(clearanceMinimum,distance+1);
+          break;
+        }
+      }
+    }
+  }
+  return clearanceMinimum;
+}
+
 function screenZoom(scale=zoom) {
   if(style!=="angled" || archive.enabled) return scale;
-  return scale*perspectiveFocal(scale)/referenceFocal(scale);
+  return perspectiveFocal(scale)/(Math.SQRT2*cameraDistance(scale));
 }
 
 function zoomAt(multiplier, px, py, endX=px, endY=py) {

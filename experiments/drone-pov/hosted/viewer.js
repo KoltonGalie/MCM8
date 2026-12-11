@@ -78,24 +78,44 @@ let frame = 0;
 let visible = [];
 let focusTiles = [];
 
-// Load a bounded patch of actual block faces while the rest of the view uses overview tiles.
+// Read saved terrain at the finest resolution available for this point.
+function savedHeight(bx,bz) {
+  for(let level=0;level<=maxOverview;level++) {
+    const step=1<<level, span=step*tileSize;
+    const cx=Math.floor(bx/span), cz=Math.floor(bz/span);
+    const key=viewKey(world,level,cx,cz);
+    const index=Math.floor((bz-cz*span)/step)*tileSize+Math.floor((bx-cx*span)/step);
+    const terrain=cache.get(level===0?"blocks:"+key:key)?.terrain;
+    const surface=terrain?.colors[index] ? terrain : cache.get(key)?.terrain;
+    if(surface?.colors[index]) return surface.heights[index];
+  }
+  return null;
+}
+
+// Rank chunks by their projected terrain, including hills above the map center.
 function detailPatch() {
   if(style!=="angled" || archive.enabled || zoom<5 || closeGeometry() || lod>4) return [];
   const centerX=Math.floor(x/tileSize), centerZ=Math.floor(z/tileSize);
-  // At grazing angles the visible ground extends along the sightline.
-  // Rank nearby chunks in screen space so rotation carries the detail with the view.
   const shallow=clamp((35-camera.pitch)/15,0,1);
-  const budget=9+Math.round(40*shallow);
-  const radius=Math.ceil(Math.sqrt(budget));
-  const groundScale=screenZoom();
-  const focalLength=perspectiveFocal();
+  const centerHeight=savedHeight(x,z);
+  const nearby=[[-48,0],[48,0],[0,-48],[0,48]]
+    .map(([dx,dz])=>savedHeight(x+dx,z+dz) ?? centerHeight);
+  const relief=centerHeight===null ? 0 : Math.max(...nearby.map(h=>Math.abs(h-centerHeight)));
+  const budget=Math.min(96,Math.round(32+32*shallow+32*clamp((zoom-8)/8,0,1)+32*clamp(relief/36,0,1)));
+  const radius=Math.ceil(Math.sqrt(budget))+2;
   const candidates=[];
   for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
     const cx=centerX+dx, cz=centerZ+dz;
-    const bx=(cx+.5)*tileSize-x, bz=(cz+.5)*tileSize-z;
-    const [u,v]=camera.project(bx,bz);
-    const factor=camera.perspective(bx,bz,0,groundScale,focalLength);
-    const score=(u*factor*groundScale/width)**2+(v*factor*groundScale/height)**2;
+    let score=Infinity;
+    for(const [sx,sz] of [[8,8],[2,2],[2,14],[14,2],[14,14]]) {
+      const bx=cx*tileSize+sx, bz=cz*tileSize+sz;
+      const rise=(savedHeight(bx,bz) ?? angleGround ?? 0)-(angleGround ?? 0);
+      const [px,py,factor]=project(bx,bz,rise);
+      if(factor<=0) continue;
+      const u=(px-width/2)/width, v=(py-height/2)/height;
+      score=Math.min(score,Math.max(0,Math.abs(u)-.45)**2+Math.max(0,Math.abs(v)-.45)**2
+        +.15*(u*u+v*v)+.002*(dx*dx+dz*dz));
+    }
     const center=Math.abs(dx)<=1 && Math.abs(dz)<=1;
     candidates.push({cx,cz,score:center ? -1 : score});
   }
@@ -238,9 +258,36 @@ function perspectiveFocal(scale=zoom) {
   return height/(2*Math.tan(halfAngle));
 }
 
+// Preserve the target and lens when terrain forces the camera farther back.
+let clearanceKey="", clearanceMinimum=0;
+function cameraDistance(scale=zoom) {
+  const requested=referenceFocal(scale)/(Math.SQRT2*scale);
+  if(angleGround===null || archive.enabled || style!=="angled") return requested;
+  const key=[world,x,z,camera.bearing,camera.pitch,angleGround,geometryVersion,requested].join("/");
+  if(key!==clearanceKey) {
+    clearanceKey=key;
+    clearanceMinimum=requested;
+    const pitch=camera.pitch*Math.PI/180;
+    const sin=Math.sin(pitch), run=Math.cos(pitch)/Math.SQRT2;
+    const clearance=4;
+    // Walk beyond the requested camera until there is room above saved terrain.
+    for(let distance=requested;distance<=clearanceMinimum+2 && distance<requested+256;distance+=1) {
+      const bx=x+camera.dx*run*distance, bz=z+camera.dz*run*distance;
+      for(const [dx,dz] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
+        const elevation=savedHeight(bx+dx,bz+dz);
+        if(elevation!==null && elevation+clearance>angleGround+1+sin*distance) {
+          clearanceMinimum=Math.max(clearanceMinimum,distance+1);
+          break;
+        }
+      }
+    }
+  }
+  return clearanceMinimum;
+}
+
 function screenZoom(scale=zoom) {
   if(style!=="angled" || archive.enabled) return scale;
-  return scale*perspectiveFocal(scale)/referenceFocal(scale);
+  return perspectiveFocal(scale)/(Math.SQRT2*cameraDistance(scale));
 }
 
 let lensZoom;
@@ -266,6 +313,20 @@ function project(blockX, blockZ, rise = 0) {
 }
 
 function terrainFace(points, color) {
+  const near=.015;
+  if(liveLensProjection && points.some(p=>p[3]<near)) {
+    const clipped=[];
+    for(let i=0;i<points.length;i++) {
+      const a=points[i], b=points[(i+1)%points.length];
+      if(a[3]>=near) clipped.push(a);
+      if((a[3]>=near)===(b[3]>=near)) continue;
+      const t=(near-a[3])/(b[3]-a[3]);
+      clipped.push([(a[0]*a[3]*(1-t)+b[0]*b[3]*t)/near,
+                    (a[1]*a[3]*(1-t)+b[1]*b[3]*t)/near]);
+    }
+    if(clipped.length<3) return;
+    points=clipped;
+  }
   context.fillStyle = color;
   context.beginPath();
   context.moveTo(points[0][0],points[0][1]);
@@ -465,10 +526,8 @@ function angledScene() {
     cell.xColor = shade(cell.rgb, .66);
     cell.zColor = shade(cell.rgb, .83);
   }
-  if (angleGround === null && angleCells.length) {
-    angleGround = geometry.get(`${Math.floor(x/step)*step},${Math.floor(z/step)*step}`)?.height ??
-      angleCells[angleCells.length >> 1].height;
-  }
+  if(angleGround===null && angleCells.length) angleGround=angleCells[angleCells.length>>1].height;
+
 }
 
 function drawAngled() {
@@ -528,7 +587,7 @@ function drawAngled() {
     const zWall=(cell.height-(camera.dz>0 ? cell.south : cell.north))*rise;
     if (py+hiY+Math.max(0,xWall,zWall)<0 || py+loY>height) continue;
     drawSurfaceCell(cell,step);
-    if (!cameraMoving && lod===0 && zoom>8 && !cell.delta) topDetail(px,py,scale,cell,cell.material);
+    if (!cameraMoving && lod===0 && zoom>8 && factor<2 && !cell.delta) topDetail(px,py,scale,cell,cell.material);
     MCM8Players.paintUntil(group,Infinity);
   }
 }
@@ -546,6 +605,7 @@ function topDetail(px,py,scale,cell,material) {
 }
 
 function draw() {
+  if(style==="angled" && !archive.enabled) angleGround=savedHeight(x,z) ?? angleGround;
   updateMapLens();
   const zoom=lensZoom;
   MCM8Signs.begin();
@@ -663,6 +723,7 @@ function frameTiles(minimumLod = 0) {
   list.sort((a, b) => a.distance - b.distance);
   incomplete = list.length > 120;
   visible = list.slice(0, 120);
+  updateMapLens();
   focusTiles=detailPatch();
   const wantedRequests = new Set([...visible,...focusTiles].flatMap(tile => [tile.key, tile.requestKey]));
   const kept = new Set([...pending].filter(([key]) => wantedRequests.has(key)).map(([,request]) => request));
@@ -1236,7 +1297,7 @@ function currentDronePose(exact=false) {
   const pose=[worlds[world].id,Math.round(x),Math.round(z),exact?camera.bearing.toFixed(4):Math.round(camera.bearing),style==="angled"?(exact?camera.pitch.toFixed(4):Math.round(camera.pitch)):90];
   if(style==="angled"){
     if(angleGround===null || !focal || !zoom)return null;
-    const distance=referenceFocal()/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
+    const distance=cameraDistance(), tilt=camera.pitch*Math.PI/180;
     const run=distance*Math.cos(tilt)/Math.SQRT2;
     const lens=[x+camera.dx*run,angleGround+1+distance*Math.sin(tilt),z+camera.dz*run];
     if(lens.some(v=>!Number.isFinite(v)) || Math.abs(lens[1])>8192)return null;
