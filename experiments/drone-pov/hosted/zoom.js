@@ -8,8 +8,9 @@ function referenceFocal(scale=zoom) {
   const step=1/Math.log(1.18), transition=24;
   const closeDistance=6+step*Math.log(72/Math.max(scale,transition));
   const distance=closeDistance+step*Math.max(0,transition/scale-1);
-  const pitchRadians=camera.pitch*Math.PI/180;
-  return Math.max(Math.SQRT2*scale*distance, innerWidth, innerHeight/(0.7*Math.tan(pitchRadians)));
+  // Calibrate the overview lens once. Orbit pitch rotates the camera around its target.
+  const referencePitch=25*Math.PI/180;
+  return Math.max(Math.SQRT2*scale*distance, innerWidth, innerHeight/(0.7*Math.tan(referencePitch)));
 }
 
 function perspectiveFocal(scale=zoom) {

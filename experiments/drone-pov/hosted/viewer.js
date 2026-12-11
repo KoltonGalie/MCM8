@@ -210,8 +210,9 @@ function referenceFocal(scale=zoom) {
   const step=1/Math.log(1.18), transition=24;
   const closeDistance=6+step*Math.log(72/Math.max(scale,transition));
   const distance=closeDistance+step*Math.max(0,transition/scale-1);
-  const pitchRadians=camera.pitch*Math.PI/180;
-  return Math.max(Math.SQRT2*scale*distance, innerWidth, innerHeight/(0.7*Math.tan(pitchRadians)));
+  // Calibrate the overview lens once. Orbit pitch rotates the camera around its target.
+  const referencePitch=25*Math.PI/180;
+  return Math.max(Math.SQRT2*scale*distance, innerWidth, innerHeight/(0.7*Math.tan(referencePitch)));
 }
 
 function perspectiveFocal(scale=zoom) {
@@ -406,7 +407,8 @@ function compareColor(rgb, delta) {
 }
 
 function angledScene() {
-  const key = geometryVersion + ":" + closeGeometry() + ":" + focusTiles.map(tile=>tile.key).join(";") + ":" + visible.map(tile => tile.key).sort().join(";");
+  const detailed=closeGeometry();
+  const key = geometryVersion + ":" + detailed + ":" + focusTiles.map(tile=>tile.key).join(";") + ":" + visible.map(tile => tile.key).sort().join(";");
   if (key === angleKey && angleGround !== null) return;
   angleKey = key;
   sortedBearing=null;
@@ -424,7 +426,7 @@ function angledScene() {
     if (!terrain) continue;
     for (let index=0; index<256; index++) {
       const rgb = terrain.colors[index];
-      const blocks = (patch || closeGeometry()) ? terrain.columns?.[index] : null;
+      const blocks = (patch || detailed) ? terrain.columns?.[index] : null;
       if (!rgb && !blocks?.length) continue;
       const bx = tile.cx*tileSpan + (index%tileSize)*cellStep, bz = tile.cz*tileSpan + (index>>4)*cellStep;
       if(!patch && covered.has(Math.floor(bx/tileSize)+","+Math.floor(bz/tileSize))) continue;
@@ -862,11 +864,15 @@ function resize() {
 
 function orient(bearing,pitch) {
   if (!worlds.length) return;
-  camera=MCM8Camera.pose(camera.bearing+bearing,camera.pitch+pitch);
+  const next=MCM8Camera.pose(camera.bearing+bearing,camera.pitch+pitch);
+  if(next.bearing===camera.bearing && next.pitch===camera.pitch) return;
+  camera=next;
   renderDuringMotion();
 }
 function finishOrbit() {
   if (!worlds.length) return;
+  clearTimeout(viewportTimer);
+  viewportTimer=0;
   frameTiles();
   history.replaceState(null,"",viewURL());
 }
