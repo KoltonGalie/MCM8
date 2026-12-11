@@ -1,0 +1,12 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+version = '0.1.0-preview'
+base { archivesName = 'mcm8-drone-preview' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+neoForge {
+    version = '21.1.265'
+    runs { client { client() } }
+    mods { dronepreview { sourceSet sourceSets.main } }
+}
