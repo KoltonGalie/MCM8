@@ -7,7 +7,9 @@ import dev.modreloader.hotadd.MixinProbe;
 import dev.modreloader.hotadd.PlatformHooks;
 import dev.modreloader.watch.ModsFolderWatcher;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -41,6 +43,10 @@ public final class ServerBootstrap {
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, event -> ServerUploads.stop());
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class, event -> ServerUploads.tick());
         NeoForge.EVENT_BUS.addListener(MapCommands::register);
+        NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> CameraRoster.prepareWorld(event.getServer()));
+        NeoForge.EVENT_BUS.addListener(PlayerLoggedInEvent.class, event -> {
+            if (event.getEntity() instanceof ServerPlayer player) CameraRoster.preparePlayer(player);
+        });
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
                 net.neoforged.neoforge.event.level.BlockEvent.BreakEvent.class, ServerBootstrap::mapEdit);
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,

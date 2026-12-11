@@ -6,7 +6,4 @@ Only world frames rendered at the requested camera pose are captured, before the
 
 Set the dedicated camera instance's Minecraft FOV to 100 degrees. The hosted viewer uses that vertical capture angle when framing live footage.
 
-After replacing a world, restore the renderer account to Spectator mode and run
-`/gamerule spectatorsGenerateChunks false` in the target dimension before testing
-the feed. The camera only flies to saved terrain. If the camera account had a
-death or other blocking screen open, clear the screen on the dedicated client.
+When the camera UUID is configured on the server, MCM8 puts that account in Spectator on login and disables spectator chunk generation at startup. The dedicated client must be in-game without a blocking screen.
