@@ -24,6 +24,53 @@ function signalMapCamera() {
 }
 document.addEventListener("visibilitychange",signalMapCamera);
 setInterval(signalMapCamera,2000);
+const paneDivider=element("pane-divider"), layoutSelect=element("drone-layout");
+const panePrefs={layout:"stacked",stacked:50,side:50};
+try {
+  const saved=JSON.parse(localStorage.getItem("mcm8-drone-panes")||"{}");
+  if(saved.layout==="side") panePrefs.layout="side";
+  for(const mode of ["stacked","side"])
+    if(Number.isFinite(saved[mode])) panePrefs[mode]=clamp(saved[mode],20,80);
+} catch {}
+function savePanes(){
+  try { localStorage.setItem("mcm8-drone-panes",JSON.stringify(panePrefs)); } catch {}
+}
+let paneFrame=0;
+function arrangePanes(){
+  const mode=panePrefs.layout, share=panePrefs[mode], body=document.body;
+  body.dataset.droneLayout=mode;
+  body.style.setProperty("--map-fr",share+"fr");
+  body.style.setProperty("--feed-fr",(100-share)+"fr");
+  layoutSelect.value=mode;
+  paneDivider.setAttribute("aria-orientation",mode==="side"?"vertical":"horizontal");
+  paneDivider.setAttribute("aria-valuenow",Math.round(share));
+  paneDivider.setAttribute("aria-valuetext",Math.round(share)+"% map");
+  if(!paneFrame && !element("drone-panel").hidden) paneFrame=requestAnimationFrame(()=>{
+    paneFrame=0;resize();
+  });
+}
+arrangePanes();
+layoutSelect.addEventListener("change",()=>{panePrefs.layout=layoutSelect.value;arrangePanes();savePanes();});
+function setShare(n){panePrefs[panePrefs.layout]=clamp(n,20,80);arrangePanes();}
+paneDivider.addEventListener("pointerdown",e=>{
+  if(!e.isPrimary || e.button!==0)return;
+  paneDivider.setPointerCapture(e.pointerId);paneDivider.focus();
+});
+paneDivider.addEventListener("pointermove",e=>{
+  if(!paneDivider.hasPointerCapture(e.pointerId))return;
+  const side=panePrefs.layout==="side", rect=document.body.getBoundingClientRect();
+  const gap=side?paneDivider.offsetWidth:paneDivider.offsetHeight;
+  const pointer=side?e.clientX-rect.left:e.clientY-rect.top;
+  setShare(100*(pointer-gap/2)/Math.max(1,(side?rect.width:rect.height)-gap));
+});
+paneDivider.addEventListener("lostpointercapture",savePanes);
+paneDivider.addEventListener("dblclick",()=>{setShare(50);savePanes();});
+paneDivider.addEventListener("keydown",e=>{
+  const side=panePrefs.layout==="side";
+  const step=e.key===(side?"ArrowRight":"ArrowDown")?5:e.key===(side?"ArrowLeft":"ArrowUp")?-5:0;
+  if(!step && e.key!=="Home")return;
+  e.preventDefault();setShare(step?panePrefs[panePrefs.layout]+step:50);savePanes();
+});
 element("drone-preview")?.addEventListener("click",()=>{
   if(!element("drone-panel").hidden){closeDrone();return;}
   element("drone-panel").hidden=false;

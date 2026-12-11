@@ -1,7 +1,14 @@
+<div id="pane-divider" role="separator" tabindex="0" aria-label="Resize map and drone panes"
+     aria-controls="map-pane drone-panel" aria-orientation="horizontal" aria-valuemin="20"
+     aria-valuemax="80" aria-valuenow="50" title="Drag to resize · Double-click to split evenly"></div>
 <aside id="drone-panel" aria-label="Drone camera" hidden>
   <canvas id="drone-scene" width="384" height="216" aria-label="Live view from the Minecraft camera"></canvas>
   <div class="drone-tools">
     <strong>Drone View</strong><small id="scene-info"></small>
+    <select id="drone-layout" aria-label="Pane layout">
+      <option value="stacked">Stacked</option>
+      <option value="side">Side by side</option>
+    </select>
     <button id="drone-center" type="button">Locate camera</button>
     <button id="drone-close" type="button" aria-label="Close Drone View">Close</button>
   </div>
