@@ -1,3 +1,10 @@
+function updateMapLens() {
+  liveLensProjection=style==="angled" && !archive.enabled;
+  lensCos=Math.cos(camera.pitch*Math.PI/180);
+  lensSin=Math.sin(camera.pitch*Math.PI/180);
+  lensFocal=perspectiveFocal();
+}
+
 function project(blockX, blockZ, rise = 0) {
   const dx=blockX-x, dz=blockZ-z;
   if (style !== "angled") return [width/2+dx*zoom,height/2+dz*zoom,1];

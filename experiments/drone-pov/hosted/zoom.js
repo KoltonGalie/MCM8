@@ -4,12 +4,14 @@ function closeZoomWeight(scale) {
   return t*t*(3-2*t);
 }
 function perspectiveFocal(scale=zoom) {
-  // Distance is measured in blocks. Resizing a pane changes its field of
-  // view, while the physical drone stays at the same world coordinates.
+  // Bound horizontal field of view and ground magnification at shallow pitches.
+  // Use the entire map window so docking the feed only crops the viewport.
   const step=1/Math.log(1.18), transition=24;
   const closeDistance=6+step*Math.log(72/Math.max(scale,transition));
   const distance=closeDistance+step*Math.max(0,transition/scale-1);
-  return Math.SQRT2*scale*distance;
+  const pitchRadians=camera.pitch*Math.PI/180;
+  const viewportFloor=Math.max(innerWidth, innerHeight/(0.7*Math.tan(pitchRadians)));
+  return Math.max(Math.SQRT2*scale*distance, viewportFloor);
 }
 
 function zoomAt(multiplier, px, py, endX=px, endY=py) {
