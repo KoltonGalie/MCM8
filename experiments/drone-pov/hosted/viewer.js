@@ -82,12 +82,28 @@ let focusTiles = [];
 function detailPatch() {
   if(style!=="angled" || archive.enabled || zoom<5 || closeGeometry() || lod>4) return [];
   const centerX=Math.floor(x/tileSize), centerZ=Math.floor(z/tileSize);
-  const patch=[];
-  for(let dz=-1;dz<=1;dz++) for(let dx=-1;dx<=1;dx++) {
-    const cx=centerX+dx, cz=centerZ+dz, key=viewKey(world,0,cx,cz);
-    patch.push({cx,cz,key,requestKey:"blocks:"+key,path:`blocks/${world}/${cx}/${cz}`});
+  // At grazing angles the visible ground extends along the sightline.
+  // Rank nearby chunks in screen space so rotation carries the detail with the view.
+  const shallow=clamp((35-camera.pitch)/15,0,1);
+  const budget=9+Math.round(40*shallow);
+  const radius=Math.ceil(Math.sqrt(budget));
+  const groundScale=screenZoom();
+  const focalLength=perspectiveFocal();
+  const candidates=[];
+  for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
+    const cx=centerX+dx, cz=centerZ+dz;
+    const bx=(cx+.5)*tileSize-x, bz=(cz+.5)*tileSize-z;
+    const [u,v]=camera.project(bx,bz);
+    const factor=camera.perspective(bx,bz,0,groundScale,focalLength);
+    const score=(u*factor*groundScale/width)**2+(v*factor*groundScale/height)**2;
+    const center=Math.abs(dx)<=1 && Math.abs(dz)<=1;
+    candidates.push({cx,cz,score:center ? -1 : score});
   }
-  return patch;
+  candidates.sort((a,b)=>a.score-b.score);
+  return candidates.slice(0,budget).map(({cx,cz})=>{
+    const key=viewKey(world,0,cx,cz);
+    return {cx,cz,key,requestKey:"blocks:"+key,path:`blocks/${world}/${cx}/${cz}`};
+  });
 }
 let lod = 0;
 let incomplete = false;
