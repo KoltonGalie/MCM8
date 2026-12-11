@@ -17,6 +17,32 @@ import net.minecraft.world.phys.Vec3;
 /** Short-lived, viewer-only display packets. No entities are added to a level. */
 final class MapCameras {
     record View(ResourceKey<Level> dimension, int x, int z, int bearing, int pitch, Vec3 lens, long seen) {}
+    private volatile View flight;
+    synchronized void requestFlight(String header, long now) {
+        heartbeat(header, now);
+        if (header == null || header.length() > 180) return;
+        try {
+            View v = views.get(UUID.fromString(header.split(",", 2)[0]));
+            if (v != null && v.lens() != null && now - v.seen() < 2 * SECOND) flight = v;
+        } catch (IllegalArgumentException ignored) {}
+    }
+
+    private void moveRenderer(MinecraftServer server, long now) {
+        View v = flight;
+        if (v == null || now - v.seen() > 3 * SECOND || CameraRoster.ID == null) return;
+        var player = server.getPlayerList().getPlayer(CameraRoster.ID);
+        var level = server.getLevel(v.dimension());
+        if (player == null || !player.isSpectator() || level == null
+            || level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_SPECTATORSGENERATECHUNKS)) return;
+        var lens = v.lens();
+        var target = net.minecraft.core.BlockPos.containing(lens);
+        if (!level.getWorldBorder().isWithinBounds(target) || level.isOutsideBuildHeight(target)
+            || level.getChunkSource().getChunkNow(target.getX() >> 4, target.getZ() >> 4) == null
+            || level.getChunkSource().getChunkNow(v.x() >> 4,v.z() >> 4) == null) return;
+        if (player.serverLevel() != level || player.distanceToSqr(lens) > 1)
+            player.teleportTo(level,lens.x,lens.y,lens.z,135-v.bearing(),v.pitch());
+    }
+
     private final Map<UUID,View> views = new HashMap<>();
     private final Map<UUID,Drone> drones = new HashMap<>();
     private static final long SECOND = 1_000_000_000L;
@@ -100,8 +126,35 @@ final class MapCameras {
         }
     }
 
+    // Keep one encounter per player even when several map viewers share a sightline.
+    private final Map<UUID, Long> lastVisible = new HashMap<>();
+
+    private static boolean canSeePlayer(View view, Vec3 lens, ServerPlayer player) {
+        if (player.isSpectator()) return false;
+        Vec3 eye = player.getEyePosition();
+        Vec3 delta = eye.subtract(lens);
+        if (delta.lengthSqr() > 64 * 64) return false;
+        double angle = Math.toRadians(45 + view.bearing());
+        double tilt = Math.toRadians(view.pitch());
+        Vec3 forward = new Vec3(-Math.sin(angle)*Math.cos(tilt), -Math.sin(tilt), -Math.cos(angle)*Math.cos(tilt));
+        if (forward.dot(delta.normalize()) < Math.cos(Math.toRadians(35))) return false;
+        var level = player.serverLevel();
+        var start = net.minecraft.core.BlockPos.containing(lens);
+        var end = net.minecraft.core.BlockPos.containing(eye);
+        if (!level.hasChunksAt(net.minecraft.core.BlockPos.min(start, end), net.minecraft.core.BlockPos.max(start, end))) {
+            return false;
+        }
+        var ray = new net.minecraft.world.level.ClipContext(lens, eye,
+            net.minecraft.world.level.ClipContext.Block.VISUAL,
+            net.minecraft.world.level.ClipContext.Fluid.NONE, player);
+        return level.clip(ray).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+    }
+
     void tick(MinecraftServer server) {
-        var active=current(System.nanoTime());
+        long now = System.nanoTime();
+        lastVisible.values().removeIf(last -> now - last >= 30 * SECOND);
+        moveRenderer(server, now);
+        var active=current(now);
         var rendered=new HashSet<UUID>();
         for(var entry:active.entrySet()) {
             var v=entry.getValue();
@@ -118,6 +171,12 @@ final class MapCameras {
             var nearby=new HashSet<ServerPlayer>();
             for(var player:level.players()) if(player.distanceToSqr(pos)<64*64) nearby.add(player);
             if(nearby.isEmpty()) continue;
+            for (var player : nearby) {
+                if (canSeePlayer(v, pos, player) && lastVisible.put(player.getUUID(), now) == null) {
+                    player.sendSystemMessage(net.minecraft.network.chat.Component.literal("You feel a presence...")
+                        .withStyle(net.minecraft.ChatFormatting.GRAY, net.minecraft.ChatFormatting.ITALIC));
+                }
+            }
             var drone=drones.get(entry.getKey());
             if(drone==null || drone.level!=level) {
                 if(drone!=null) drone.clear();

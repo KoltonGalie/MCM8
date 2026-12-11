@@ -47,18 +47,6 @@ public final class DronePreview {
             .timeout(java.time.Duration.ofSeconds(3)).header("X-MCM8-Camera",view).GET().build();
         relay.sendAsync(request,java.net.http.HttpResponse.BodyHandlers.discarding()).whenComplete((r,e)->renewing.set(false));
     }
-    private long lastPass;
-    private final TerrainPreview terrain=new TerrainPreview();
-    private final java.util.function.BooleanSupplier shaders=shaderState();
-    private static java.util.function.BooleanSupplier shaderState(){
-        if(!net.neoforged.fml.ModList.get().isLoaded("iris")) return ()->false;
-        try {
-            var api=Class.forName("net.irisshaders.iris.api.v0.IrisApi");
-            var instance=api.getMethod("getInstance").invoke(null);
-            var check=api.getMethod("isShaderPackInUse");
-            return ()->{try{return (boolean)check.invoke(instance);}catch(ReflectiveOperationException e){return true;}};
-        }catch(ReflectiveOperationException | LinkageError unavailable){return ()->true;}
-    }
     private net.minecraft.client.multiplayer.ClientPacketListener connection;
 
     public record Lens(double x,double y,double z,float yaw,float pitch) {}
@@ -66,7 +54,7 @@ public final class DronePreview {
     public static Lens appliedLens;
     private Lens lens;
     private Demand pilotJob;
-    private boolean pilot;
+
     private long lastReadback;
     public static Lens pilotLens(){return instance==null?null:instance.lens;}
     public static void capturePilotFrame(){
@@ -79,30 +67,32 @@ public final class DronePreview {
         long now=System.nanoTime();
         if(job==null || mc.screen!=null || mc.getOverlay()!=null || encoding.get() || now-lastReadback<250_000_000L)return;
         lastReadback=now;
-        try(var pixels=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())){
-            int w=pixels.getWidth(),h=pixels.getHeight();
-            var scaled=new java.awt.image.BufferedImage(640,Math.max(1,640*h/w),java.awt.image.BufferedImage.TYPE_INT_RGB);
-            for(int y=0;y<scaled.getHeight();y++)for(int x=0;x<640;x++){
-                int c=pixels.getPixelRGBA(x*w/640,y*h/scaled.getHeight());
-                scaled.setRGB(x,y,Integer.reverseBytes(c)>>>8);
-            }
-            encoding.set(true);
-            encoder.execute(()->{
-                try(var out=new ByteArrayOutputStream()){
-                    ImageIO.write(scaled,"jpg",out);
-                    if(enabled && demand!=null && demand.pose.equals(job.pose))frame=new Frame(job,out.toByteArray(),false);
-                }catch(IOException ignored){frame=null;}finally{encoding.set(false);}
-            });
-        }
+        var pixels=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget());
+        encoding.set(true);
+        encoder.execute(()->{
+            try(pixels; var bytes=new ByteArrayOutputStream(); var output=ImageIO.createImageOutputStream(bytes)){
+                int w=pixels.getWidth(), h=pixels.getHeight();
+                int width=Math.min(1920,w), height=Math.max(1,width*h/w);
+                var image=new java.awt.image.BufferedImage(width,height,java.awt.image.BufferedImage.TYPE_INT_RGB);
+                int[] rgb=((java.awt.image.DataBufferInt)image.getRaster().getDataBuffer()).getData();
+                for(int y=0;y<height;y++)for(int x=0;x<width;x++)
+                    rgb[y*width+x]=Integer.reverseBytes(pixels.getPixelRGBA(x*w/width,y*h/height))>>>8;
+                var writer=ImageIO.getImageWritersByFormatName("jpeg").next();
+                try{
+                    writer.setOutput(output);
+                    var settings=writer.getDefaultWriteParam();
+                    settings.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
+                    settings.setCompressionQuality(.92f);
+                    writer.write(null,new javax.imageio.IIOImage(image,null,null),settings);
+                    output.flush();
+                    if(enabled && demand!=null && demand.pose.equals(job.pose))frame=new Frame(job,bytes.toByteArray(),false);
+                }finally{writer.dispose();}
+            }catch(IOException ignored){frame=null;}finally{encoding.set(false);}
+        });
     }
     public DronePreview(){
         instance=this;
         NeoForge.EVENT_BUS.addListener(RenderHandEvent.class,e->{if(lens!=null)e.setCanceled(true);});
-        NeoForge.EVENT_BUS.addListener(RegisterClientCommandsEvent.class,e->e.getDispatcher().register(
-            Commands.literal("dronepreview").then(Commands.literal("on").executes(c->{pilot=false;start();return 1;}))
-                .then(Commands.literal("pilot").executes(c->{start();pilot=enabled;c.getSource().sendSuccess(()->Component.literal("Drone camera mode. Open Drone View to use this client as the camera. /dronepreview on restores the independent preview."),false);return 1;}))
-                .then(Commands.literal("locate").executes(c->{c.getSource().sendSuccess(()->Component.literal(location),false);return 1;}))
-                .then(Commands.literal("off").executes(c->{stop();return 1;}))));
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class,e->render());
         NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class,e->stop());
     }
@@ -112,28 +102,14 @@ public final class DronePreview {
         try{
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",18963),4);
             server.createContext("/frame",this::frameRequest);
-            server.createContext("/",ex->{
-                try(ex){
-                    String path=ex.getRequestURI().getPath();
-                    if(!local(ex) || !(path.equals("/") || path.equals("/preview.js"))){ex.sendResponseHeaders(403,-1);return;}
-                    boolean js=path.endsWith(".js");
-                    try(var file=DronePreview.class.getResourceAsStream(js?"/preview.js":"/preview.html")){
-                        byte[] bytes=file.readAllBytes();
-                        ex.getResponseHeaders().set("Content-Type",js?"application/javascript":"text/html; charset=utf-8");
-                        ex.getResponseHeaders().set("Content-Security-Policy","default-src 'self'; style-src 'unsafe-inline'; frame-ancestors https://koltongalie.net https://admin.koltongalie.net");
-                        ex.getResponseHeaders().set("Cache-Control","no-store");
-                        ex.sendResponseHeaders(200,bytes.length);ex.getResponseBody().write(bytes);
-                    }
-                }
-            });
             server.start();connection=mc.getConnection();enabled=true;
             mc.player.displayClientMessage(Component.literal("Drone preview on. Use /dronepreview off to stop."),false);
         }catch(IOException ex){mc.player.displayClientMessage(Component.literal("Drone preview could not open its local port."),false);}
     }
     private void stop(){
-        enabled=false;pilot=false;lens=null;appliedLens=null;pilotJob=null; demand=null;frame=null;connection=null;lastVisible=0;location="Drone preview off";
+        enabled=false;lens=null;appliedLens=null;pilotJob=null; demand=null;frame=null;connection=null;lastVisible=0;location="Drone preview off";
         if(server!=null){server.stop(0);server=null;}
-        CameraPass.release();
+
     }
     private static boolean local(HttpExchange ex) {
         return "127.0.0.1:18963".equals(ex.getRequestHeaders().getFirst("Host")) && "GET".equals(ex.getRequestMethod());
@@ -171,16 +147,20 @@ public final class DronePreview {
     }
     private void render(){
         appliedLens=null;lens=null;pilotJob=null;
-        if(!enabled)return;
         var mc=Minecraft.getInstance();
+        if(!enabled){
+            if(mc.player!=null && mc.getCurrentServer()!=null
+                && mc.getUser().getProfileId().toString().equalsIgnoreCase(System.getenv("MCM8_CAMERA_UUID"))) start();
+            return;
+        }
         if(mc.level==null || mc.player==null || mc.getConnection()!=connection){stop();return;}
         var job=demand;
         long now=System.nanoTime();
         if(job!=null)renew(mc,job.pose,now);
-        if(job==null||now-job.when>1_000_000_000L||(!pilot && (now-lastPass<125_000_000L||encoding.get())))return;
+        if(job==null||now-job.when>1_000_000_000L)return;
         var p=job.pose;
         if(!mc.level.dimension().location().toString().equals(p.dimension)||
-            Math.hypot(mc.player.getX()-p.x,mc.player.getZ()-p.z)>64){frame=null;return;}
+            (p.lens!=null ? mc.player.distanceToSqr(p.lens)>64*64 : Math.hypot(mc.player.getX()-p.x,mc.player.getZ()-p.z)>64)){frame=null;return;}
         var chunk=mc.level.getChunkSource().getChunkNow(p.x>>4,p.z>>4);
         if(chunk==null){frame=null;return;}
         double yaw=Math.toRadians(45+p.bearing),tilt=Math.toRadians(p.pitch);
@@ -194,28 +174,11 @@ public final class DronePreview {
             new net.minecraft.world.phys.AABB(x-.9,y-1,z-.9,x+.9,y+1,z+.9));
         boolean received=droneParts.stream().anyMatch(part->Math.abs(part.getX()-(x-.28))<.05 && Math.abs(part.getZ()-(z-.23))<.05);
         location=String.format(Locale.ROOT,"Drone at X %.1f, Y %.1f, Z %.1f (%s)",x,y,z,received?"model received":"waiting for server model");
-        boolean safe=shaders.getAsBoolean();
-        if(!pilot && safe && now-lastPass<500_000_000L)return;
         double targetY=chunk.getHeight(Heightmap.Types.MOTION_BLOCKING,p.x&15,p.z&15)+.5;
         double vx=p.x+.5-x,vz=p.z+.5-z;
         float direction=(float)(Math.hypot(vx,vz)<.01?135-p.bearing:Math.toDegrees(Math.atan2(-vx,vz)));
         float look=(float)Math.toDegrees(Math.atan2(y-targetY,Math.hypot(vx,vz)));
         if(p.lens!=null){direction=135-p.bearing;look=p.pitch;}
-        if(pilot){if(mc.screen==null && mc.getOverlay()==null){lens=new Lens(x,y,z,direction,look);pilotJob=job;}return;}
-        lastPass=now;
-        try {
-            var scene=safe?terrain.snapshot(mc,x,y,z,p.x,targetY,p.z,direction,look):null;
-            var pixels=safe?null:CameraPass.capture(mc,x,y,z,direction,look);
-            encoding.set(true);
-            encoder.execute(()->{
-                try(var out=new ByteArrayOutputStream()){
-                    ImageIO.write(safe?TerrainPreview.draw(scene):pixels,"jpg",out);
-                    if(enabled && demand!=null && demand.pose.equals(p))frame=new Frame(job,out.toByteArray(),safe);
-                }catch(IOException ignored){frame=null;}finally{encoding.set(false);}
-            });
-        }catch(RuntimeException failure){
-            stop();mc.player.displayClientMessage(Component.literal("Drone preview stopped after a rendering error."),false);
-            com.mojang.logging.LogUtils.getLogger().warn("Drone preview render failed",failure);
-        }
+        if(mc.screen==null && mc.getOverlay()==null){lens=new Lens(x,y,z,direction,look);pilotJob=job;}
     }
 }

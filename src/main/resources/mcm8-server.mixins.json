@@ -2,5 +2,5 @@
   "required": true,
   "package": "dev.modreloader.server.mixin",
   "compatibilityLevel": "JAVA_21",
-  "server": ["ChunkMapSaveInvoker", "SignBlockEntityMixin"]
+  "server": ["ChunkMapSaveInvoker", "SignBlockEntityMixin", "CameraStatusMixin", "CameraTabMixin"]
 }

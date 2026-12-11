@@ -2,14 +2,12 @@
 const cameraBytes=crypto.getRandomValues(new Uint8Array(16));
 const cameraHex=Array.from(cameraBytes,b=>b.toString(16).padStart(2,"0")).join("");
 const cameraId=[cameraHex.slice(0,8),cameraHex.slice(8,12),cameraHex.slice(12,16),cameraHex.slice(16,20),cameraHex.slice(20)].join("-");
-const previewOrigin="http://127.0.0.1:18963";
-let previewWindow=null, previewNonce="", previewSeen=0;
 function currentDronePose() {
   if(archive.enabled || !worlds[world]) return null;
   const pose=[worlds[world].id,Math.round(x),Math.round(z),Math.round(camera.bearing),style==="angled"?Math.round(camera.pitch):90];
   if(style==="angled"){
     if(angleGround===null || !focal || !zoom)return null;
-    const distance=focal/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
+    const distance=perspectiveFocal()/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
     const run=distance*Math.cos(tilt)/Math.SQRT2;
     const lens=[x+camera.dx*run,angleGround+distance*Math.sin(tilt),z+camera.dz*run];
     if(lens.some(v=>!Number.isFinite(v)) || Math.abs(lens[1])>8192)return null;
@@ -17,20 +15,10 @@ function currentDronePose() {
   }
   return pose.join(",");
 }
-function syncPreview() {
-  if(!previewWindow || previewWindow.closed) return;
-  const pose=currentDronePose();
-  previewWindow.postMessage({nonce:previewNonce,view:pose?pose+","+cameraId:""},previewOrigin);
-}
-window.addEventListener("message",e=>{
-  if(e.origin===previewOrigin && e.source===previewWindow && e.data?.nonce===previewNonce)
-    { previewSeen=e.data.visible?Date.now():0; element("drone-help").hidden=true; }
-});
-setInterval(syncPreview,500);
 let mapHiddenAt=document.hidden?0:Date.now();
 function signalMapCamera() {
   const pose=currentDronePose();
-  if(!pose || (document.hidden && Date.now()-Math.max(mapHiddenAt,previewSeen)>60000)) return;
+  if(!pose || (document.hidden && Date.now()-mapHiddenAt>60000)) return;
   fetch("./camera",{headers:{"X-MCM8-Camera":cameraId+","+pose},cache:"no-store",keepalive:true,
     signal:AbortSignal.timeout(1800)}).catch(()=>{});
 }
@@ -44,28 +32,18 @@ element("drone-preview")?.addEventListener("click",()=>{
 });
 element("drone-source").addEventListener("change",selectDroneSource);
 function selectDroneSource(){
-  previewWindow=null;previewSeen=0;
-  element("drone-feed").replaceChildren();
-  const local=element("drone-source").value==="local";
-  element("drone-scene").hidden=local;
-  element("scene-info").hidden=local;
-  element("drone-help").hidden=!local;
-  if(!local){paintServerDrone();return;}
-  const pose=currentDronePose();if(!pose)return;
-  previewNonce=crypto.randomUUID();
-  const frame=document.createElement("iframe");
-  frame.title="Local Minecraft drone footage";
-  frame.allow="local-network-access; loopback-network";
-  frame.src=previewOrigin+"/?"+new URLSearchParams({view:pose+","+cameraId})+"#"+previewNonce;
-  element("drone-panel").hidden=false;
-  element("drone-help").hidden=false;
-  element("drone-feed").replaceChildren(frame);
-  previewWindow=frame.contentWindow;
-  element("drone-preview").setAttribute("aria-expanded","true");
+  delete element("drone-scene").dataset.lens;
+  if(element("drone-source").value==="footage"){
+    element("drone-scene").hidden=false;
+    element("scene-info").hidden=false;
+const g=element("drone-scene").getContext("2d");g.clearRect(0,0,g.canvas.width,g.canvas.height);
+    element("scene-info").textContent="Connecting to camera...";
+    return;
+  }
+  paintServerDrone();
 }
 function closeDrone(){
-  previewWindow=null;previewNonce="";previewSeen=0;
-  element("drone-feed").replaceChildren();
+  delete element("drone-scene").dataset.lens;
   element("drone-panel").hidden=true;
   element("drone-preview").setAttribute("aria-expanded","false");
   element("drone-preview").focus();
@@ -74,7 +52,7 @@ element("drone-close").addEventListener("click",closeDrone);
 
 function paintServerDrone(){
   const out=element("drone-scene"), info=element("scene-info");
-  if(!out || out.hidden || element("drone-panel").hidden || document.hidden)return;
+  if(element("drone-source").value!=="server" || !out || out.hidden || element("drone-panel").hidden || document.hidden)return;
   const w=Math.min(480,Math.max(1,Math.round(width))),h=Math.max(1,Math.round(w*height/Math.max(1,width)));
   if(out.width!==w || out.height!==h){out.width=w;out.height=h;}
   const g=out.getContext("2d");
@@ -129,8 +107,43 @@ function paintServerDrone(){
       MCM8Textures.paintBlock(g,c.blocks[i+3],c.blocks[i+1]&visible,c.blocks[i+2],project,camera,1,scheduleRender);
     }
   }
-  info.textContent="Saved blocks Â· live visible players and enabled mob layers";
+  info.textContent="Saved blocks · live visible players and enabled mob layers";
 }
 
 setInterval(paintServerDrone,500);
 
+let footageBusy=false;
+function cameraActive(){return !document.hidden && !element("drone-panel").hidden && element("drone-source").value==="footage";}
+setInterval(async()=>{
+  if(footageBusy || !cameraActive())return;
+  const pose=currentDronePose(), info=element("scene-info"), out=element("drone-scene"), g=out.getContext("2d");
+  if(!pose || pose.split(",").length!==8){info.textContent="Choose live Angled view to use the camera.";g.clearRect(0,0,out.width,out.height);return;}
+  footageBusy=true;
+  try{
+    const r=await fetch("./drone-frame",{headers:{"X-MCM8-View":pose+","+cameraId},cache:"no-store",signal:AbortSignal.timeout(3200)});
+    if(!cameraActive() || pose!==currentDronePose())return;
+    if(r.status===202 && out.dataset.lens===pose){
+      info.textContent="Last frame · waiting for the camera";return;
+    }
+    if(r.status!==200){out.dataset.lens="";info.textContent=(await r.text()).slice(0,120);g.clearRect(0,0,out.width,out.height);return;}
+    const image=await createImageBitmap(await r.blob());
+    try{
+      if(!cameraActive() || pose!==currentDronePose())return;
+      const w=Math.min(image.width,Math.max(480,Math.round(out.clientWidth*(window.devicePixelRatio||1)))),h=Math.max(1,Math.round(w*height/Math.max(1,width)));
+      if(out.width!==w||out.height!==h){out.width=w;out.height=h;}
+      const f=image.height/(2*Math.tan(35*Math.PI/180)),sw=Math.min(image.width,width*f/perspectiveFocal()),sh=Math.min(image.height,height*f/perspectiveFocal());
+      g.drawImage(image,(image.width-sw)/2,(image.height-sh)/2,sw,sh,0,0,w,h);
+      out.dataset.lens=pose;info.textContent="Live camera";
+    }finally{image.close();}
+  }catch{if(cameraActive()){info.textContent="Camera connection interrupted";g.clearRect(0,0,out.width,out.height);}}
+  finally{footageBusy=false;}
+},400);
+
+element("drone-center").addEventListener("click",async()=>{
+  const cam=await fetch("./drone-position",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(!cam){element("scene-info").textContent="Camera position unavailable";return;}
+  stopFollowing();
+  const index=worlds.findIndex(w=>w.id===cam.dimension);
+  if(index<0)return;
+  changeWorld(index,cam.x,cam.z,Math.max(32,zoom));
+});

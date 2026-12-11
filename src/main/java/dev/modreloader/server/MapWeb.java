@@ -193,6 +193,11 @@ final class MapWeb implements AutoCloseable {
                     case "/map/dimensions" -> json(tiles.dimensions());
                     case "/map/layers" -> json(layers.capabilities());
                     case "/map/online" -> json(Map.of("online", live.online(), "positions", positions));
+                    case "/map/renderer-flight" -> {
+                        if (!exchange.getRemoteAddress().getAddress().isLoopbackAddress()) throw new IllegalArgumentException();
+                        cameras.requestFlight(exchange.getRequestHeaders().getFirst("X-MCM8-Camera"), System.nanoTime());
+                        yield EMPTY;
+                    }
                     case "/map/camera" -> {
                         cameras.heartbeat(exchange.getRequestHeaders().getFirst("X-MCM8-Camera"), System.nanoTime());
                         exchange.getResponseHeaders().set("Cache-Control", "no-store");
