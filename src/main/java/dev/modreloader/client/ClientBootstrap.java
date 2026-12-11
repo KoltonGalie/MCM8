@@ -59,6 +59,7 @@ public final class ClientBootstrap {
         // single-player (they only ever worked on a dedicated server).
         ServerCommands.install();
         NeoForge.EVENT_BUS.addListener(ClientCommands::register);
+        NeoForge.EVENT_BUS.addListener(ServerUploadScreen::message);
         MenuEntry.install(modBus);
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> tick());
         installDevEntry();

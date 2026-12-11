@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Server uploads in 0.3.28
+
+The operator dashboard supports filename-based review and checksum-bound approval on existing upload-capable dedicated servers. See the [release notes](releases/0.3.28.md).
+
 ### Repeat joins in 0.3.27
 
 MCM8 recognizes reordered FTB Chunks entity icon settings when the cached original still matches the manifest digest. Changing an icon setting still triggers a config review. A full NeoForge 21.1.265 client rejoined a dedicated server after FTB Chunks rewrote the file, with zero files to download or relaunch for.

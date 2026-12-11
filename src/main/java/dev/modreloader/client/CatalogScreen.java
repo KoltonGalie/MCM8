@@ -181,6 +181,10 @@ final class CatalogScreen extends Screen {
                     layout.divider() - left - 21));
         }
 
+        if (tab == Tab.ACTIVITY && ServerUploadScreen.available(minecraft)) {
+            action("Server uploads", layout.divider() - 105, top + 61, 95, SECONDARY,
+                    this::openServerUploads);
+        }
         addActions();
         action("Local JARs", left + 11, layout.bottom() - 25, 73, SECONDARY,
                 DashboardIcon.PACKAGE, this::openLocal).active = !openingLocal;
@@ -262,7 +266,11 @@ final class CatalogScreen extends Screen {
                             build();
                             ClientUploads.send(minecraft,CatalogQueries.catalog(provider),row.id(),
                                     text -> setMessage(Tab.BROWSE,text,false),
-                                    (text,failed) -> report(Tab.BROWSE,Component.literal(text),failed));
+                                    (text,failed) -> {
+                                        report(Tab.BROWSE,Component.literal(text),failed);
+                                        if (!failed && minecraft.screen == this && tab == Tab.BROWSE
+                                                && ServerUploadScreen.available(minecraft)) openServerUploads();
+                                    });
                         }).active = !working && !searching;
             }
             if (shared && missing) {
@@ -592,6 +600,10 @@ final class CatalogScreen extends Screen {
         }
         if ((tab == Tab.PLAYERS || tab == Tab.ACTIVITY || tab == Tab.INSTALLED)
                 && !entries.equals(rowsForTab())) build();
+    }
+
+    private void openServerUploads() {
+        minecraft.setScreen(new ServerUploadScreen(this, minecraft.getConnection()));
     }
 
     private void report(Component text, boolean failed) {
