@@ -7,7 +7,7 @@ function currentDronePose(exact=false) {
   const pose=[worlds[world].id,Math.round(x),Math.round(z),exact?camera.bearing.toFixed(4):Math.round(camera.bearing),style==="angled"?(exact?camera.pitch.toFixed(4):Math.round(camera.pitch)):90];
   if(style==="angled"){
     if(angleGround===null || !focal || !zoom)return null;
-    const distance=perspectiveFocal()/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
+    const distance=referenceFocal()/(Math.SQRT2*zoom), tilt=camera.pitch*Math.PI/180;
     const run=distance*Math.cos(tilt)/Math.SQRT2;
     const lens=[x+camera.dx*run,angleGround+1+distance*Math.sin(tilt),z+camera.dz*run];
     if(lens.some(v=>!Number.isFinite(v)) || Math.abs(lens[1])>8192)return null;
@@ -117,7 +117,7 @@ setInterval(async()=>{
       if(!cameraActive() || pose!==currentDronePose(true))return;
       const w=Math.min(image.width,Math.max(480,Math.round(out.clientWidth*(window.devicePixelRatio||1)))),h=Math.max(1,Math.round(w*height/Math.max(1,width)));
       if(out.width!==w||out.height!==h){out.width=w;out.height=h;}
-      const f=image.height/(2*Math.tan(35*Math.PI/180));
+      const f=image.height/(2*Math.tan(50*Math.PI/180));
       const ratio=w*perspectiveFocal()/(width*f);
       const dw=image.width*ratio,dh=image.height*ratio;
       g.fillStyle="#101a16";g.fillRect(0,0,w,h);

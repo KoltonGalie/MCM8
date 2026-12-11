@@ -3,16 +3,25 @@ function closeZoomWeight(scale) {
   const t=clamp((scale-10)/14,0,1);
   return t*t*(3-2*t);
 }
-function perspectiveFocal(scale=zoom) {
+// The world-space camera pose uses the full window as a stable reference.
+function referenceFocal(scale=zoom) {
   const step=1/Math.log(1.18), transition=24;
   const closeDistance=6+step*Math.log(72/Math.max(scale,transition));
   const distance=closeDistance+step*Math.max(0,transition/scale-1);
-  const droneFocal=Math.SQRT2*scale*distance;
-  if (!element("drone-panel").hidden) return droneFocal;
-  // Limit foreground stretching when the angled map fills the window.
   const pitchRadians=camera.pitch*Math.PI/180;
-  const viewportFloor=Math.max(innerWidth, innerHeight/(0.7*Math.tan(pitchRadians)));
-  return Math.max(droneFocal, viewportFloor);
+  return Math.max(Math.SQRT2*scale*distance, innerWidth, innerHeight/(0.7*Math.tan(pitchRadians)));
+}
+
+function perspectiveFocal(scale=zoom) {
+  const reference=referenceFocal(scale);
+  if(style!=="angled" || archive.enabled) return reference;
+  const halfAngle=Math.atan(innerHeight/(2*reference))+15*Math.PI/180;
+  return height/(2*Math.tan(halfAngle));
+}
+
+function screenZoom(scale=zoom) {
+  if(style!=="angled" || archive.enabled) return scale;
+  return scale*perspectiveFocal(scale)/referenceFocal(scale);
 }
 
 function zoomAt(multiplier, px, py, endX=px, endY=py) {
