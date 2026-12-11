@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply the MCM8 operator restart request
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rm -f /run/mcm8-restart/request
+ExecStart=/usr/bin/systemctl try-restart mcm8-live.service

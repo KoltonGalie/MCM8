@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Operator restart in 0.3.29
+
+Dedicated servers can delegate a permission-checked, cancelable restart to a host supervisor. See [operator restart](guides/dedicated-server.md#operator-restart).
+
 ### Server uploads in 0.3.28
 
 The operator dashboard supports filename-based review and checksum-bound approval on existing upload-capable dedicated servers. See the [release notes](releases/0.3.28.md).

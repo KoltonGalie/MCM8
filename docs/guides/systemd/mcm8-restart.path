@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for an MCM8 operator restart request
+
+[Path]
+PathExists=/run/mcm8-restart/request
+Unit=mcm8-restart.service
+
+[Install]
+WantedBy=multi-user.target
