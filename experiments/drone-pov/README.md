@@ -1,9 +1,11 @@
 # Local drone POV preview
 
-An experimental, opt-in NeoForge 21.1.265 client companion for Minecraft 1.21.1. Install the preview JAR in the renderer instance and launch it. Join the world, run `/dronepreview on`, center the Goofy Sux browser map within 64 horizontal blocks of the player, then select **Drone View (local)**. Run `/dronepreview off` to stop. Disconnecting also turns it off.
+The Minecraft 1.21.1 / NeoForge 21.1.265 client companion adds a local camera to the Goofy Sux web map. Install the companion in the Prism instance used to play, relaunch it, join the world, and run `/dronepreview on`. Open **Drone View (local)** on the map. The panel follows the current map center and angle. Use its close button to return to the full map. If asked, allow the trusted map to connect to the local companion.
 
-The preview page opens on the same PC at loopback port 18963. It draws the world from a separate camera to a 640 × 360 target, requests at most eight captures per second, and sends JPEG frames only on demand. Audio, chat, menus, and desktop windows are outside the capture. No frame is stored on disk. Keep the renderer local.
+Use `/dronepreview locate` for the lens coordinates and whether the server model reached the client. The drone hovers above the terrain near the map center. Nearby players can see it in a loaded chunk while the server receives camera updates. When returning to Minecraft, the companion can keep the last Goofy Sux camera alive for up to one minute. Run `/dronepreview off` to stop the companion immediately. The map itself still signals its own camera while visible.
 
-The account must have a running client connected to the world. A dedicated renderer PC could run your main account when you are away. Disconnect it before using that account on another Minecraft client. This prototype supports a single viewpoint and does not load remote chunks. Iris shaders, other rendering mods and performance in the full production pack still need testing.
+Without an active shader pack, the panel shows a 640 × 360 Minecraft camera at up to eight frames per second. With Iris shaders enabled, it shows an independent 320 × 180 textured terrain view at up to two frames per second. That view approximates block geometry and omits entities and shader effects. Both modes require a connected client within 64 horizontal blocks, in the same dimension with the target terrain loaded. The server shows the drone to players within 64 blocks of the model in three dimensions.
 
-Build with Java 21 from the repository root using `gradlew -p experiments/drone-pov build`. The preview is distributed separately from MCM8 and the server pack.
+Frames stay on the renderer PC at loopback port 18963. Only the Goofy Sux public and admin map origins can embed the local page. The Goofy Sux heartbeat carries the camera coordinates and session ID. It contains no images. Closing Minecraft stops the local renderer.
+
+Build with Java 21 from the repository root using `gradlew -p experiments/drone-pov build`. This experimental companion is distributed separately from MCM8.
