@@ -20,7 +20,7 @@ import javax.imageio.ImageIO;
 
 @Mod(value="dronepreview",dist=Dist.CLIENT)
 public final class DronePreview {
-    record Pose(String dimension,int x,int z,int bearing,int pitch,String session,net.minecraft.world.phys.Vec3 lens) {}
+    record Pose(String dimension,int x,int z,float bearing,float pitch,String session,net.minecraft.world.phys.Vec3 lens) {}
     record Demand(Pose pose,long when) {}
     record Frame(Demand demand,byte[] bytes,boolean terrain) {}
     private volatile Demand demand;
@@ -31,22 +31,6 @@ public final class DronePreview {
     private HttpServer server;
     private volatile String location="No camera request yet";
     private volatile long lastVisible;
-    private long nextLease;
-    private final java.net.http.HttpClient relay=java.net.http.HttpClient.newBuilder()
-        .connectTimeout(java.time.Duration.ofSeconds(2)).build();
-    private final AtomicBoolean renewing=new AtomicBoolean();
-    private void renew(Minecraft mc,Pose p,long now){
-        if(p.session.isEmpty() || now<nextLease || now-lastVisible>60_000_000_000L) return;
-        var server=mc.getCurrentServer();
-        if(server==null || !server.ip.toLowerCase(Locale.ROOT).matches("(?:goofy-sux|mc)\\.koltongalie\\.net(?::(?:25565|25569))?"))return;
-        if(!renewing.compareAndSet(false,true))return;
-        nextLease=now+2_000_000_000L;
-        String view=String.join(",",p.session,p.dimension,""+p.x,""+p.z,""+p.bearing,""+p.pitch);
-        if(p.lens!=null)view+=","+p.lens.x+","+p.lens.y+","+p.lens.z;
-        var request=java.net.http.HttpRequest.newBuilder(URI.create("https://koltongalie.net/map/camera"))
-            .timeout(java.time.Duration.ofSeconds(3)).header("X-MCM8-Camera",view).GET().build();
-        relay.sendAsync(request,java.net.http.HttpResponse.BodyHandlers.discarding()).whenComplete((r,e)->renewing.set(false));
-    }
     private net.minecraft.client.multiplayer.ClientPacketListener connection;
 
     public record Lens(double x,double y,double z,float yaw,float pitch) {}
@@ -103,7 +87,7 @@ public final class DronePreview {
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",18963),4);
             server.createContext("/frame",this::frameRequest);
             server.start();connection=mc.getConnection();enabled=true;
-            mc.player.displayClientMessage(Component.literal("Drone preview on. Use /dronepreview off to stop."),false);
+
         }catch(IOException ex){mc.player.displayClientMessage(Component.literal("Drone preview could not open its local port."),false);}
     }
     private void stop(){
@@ -130,8 +114,8 @@ public final class DronePreview {
                 var lens=a.length==9?new net.minecraft.world.phys.Vec3(Double.parseDouble(a[5]),Double.parseDouble(a[6]),Double.parseDouble(a[7])):null;
                 if(lens!=null && (!Double.isFinite(lens.x) || !Double.isFinite(lens.y) || !Double.isFinite(lens.z)
                     || Math.abs(lens.x)>29999984 || Math.abs(lens.z)>29999984 || Math.abs(lens.y)>8192)) throw new IllegalArgumentException();
-                pose=new Pose(a[0],Integer.parseInt(a[1]),Integer.parseInt(a[2]),Integer.parseInt(a[3]),Integer.parseInt(a[4]),id,lens);
-                if(Math.abs((long)pose.x)>29999984||Math.abs((long)pose.z)>29999984||pose.pitch<15||pose.pitch>90||pose.bearing<0||pose.bearing>360)throw new IllegalArgumentException();
+                pose=new Pose(a[0],Integer.parseInt(a[1]),Integer.parseInt(a[2]),Float.parseFloat(a[3]),Float.parseFloat(a[4]),id,lens);
+                if(Math.abs((long)pose.x)>29999984||Math.abs((long)pose.z)>29999984||!Float.isFinite(pose.pitch)||!Float.isFinite(pose.bearing)||pose.pitch<15||pose.pitch>90||pose.bearing<0||pose.bearing>360)throw new IllegalArgumentException();
             }catch(IllegalArgumentException e){ex.sendResponseHeaders(400,-1);return;}
             long now=System.nanoTime();lastVisible=now;demand=new Demand(pose,now);
             var image=frame;
@@ -156,7 +140,7 @@ public final class DronePreview {
         if(mc.level==null || mc.player==null || mc.getConnection()!=connection){stop();return;}
         var job=demand;
         long now=System.nanoTime();
-        if(job!=null)renew(mc,job.pose,now);
+
         if(job==null||now-job.when>1_000_000_000L)return;
         var p=job.pose;
         if(!mc.level.dimension().location().toString().equals(p.dimension)||

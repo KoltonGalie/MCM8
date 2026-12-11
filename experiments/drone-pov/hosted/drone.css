@@ -3,7 +3,7 @@
 
 
 
-#drone-scene{position:static;inset:auto;width:100%;height:auto;max-height:62dvh;object-fit:contain;display:block;background:#101a16;cursor:default}#drone-scene[hidden]{display:none}#scene-info{padding:.3rem .5rem}#drone-source{margin:0 .5rem .35rem}
+#drone-scene{position:static;inset:auto;width:100%;height:auto;max-height:62dvh;object-fit:contain;display:block;background:#101a16;cursor:default}#drone-scene[hidden]{display:none}#scene-info{padding:.3rem .5rem}
 
 #drone-preview{display:inline-flex;align-items:center;gap:.35rem}
 #drone-preview svg{width:18px;height:18px;flex:none;color:var(--accent)}

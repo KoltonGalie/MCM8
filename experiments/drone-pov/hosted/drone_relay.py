@@ -31,7 +31,7 @@ async def frame(request, upstream, sharing):
         if not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+",dim):raise ValueError
         pose=tuple(map(float,(x,y,z)))
         if not all(map(math.isfinite,pose)) or abs(pose[1])>8192:raise ValueError
-        if max(abs(int(cx)),abs(int(cz)),abs(pose[0]),abs(pose[2]))>29999984 or not (0<=int(bearing)<=360 and 15<=int(pitch)<=90):raise ValueError
+        if max(abs(int(cx)),abs(int(cz)),abs(pose[0]),abs(pose[2]))>29999984 or not (0<=float(bearing)<=360 and 15<=float(pitch)<=90):raise ValueError
         key=str(uuid.UUID(key))
     except (TypeError,ValueError):return reply(400,"Invalid camera view")
     now=time.monotonic()
@@ -44,7 +44,6 @@ async def frame(request, upstream, sharing):
         viewer.clear()
         viewer["pose"]=raw
     viewer["seen"]=now
-    if _lock.locked():return reply(202,"Waiting for your camera frame")
     async with _lock:
         try:
             online,visible=await asyncio.gather(upstream("/map/online"),upstream("/map/players"))
@@ -57,12 +56,12 @@ async def frame(request, upstream, sharing):
             if _driver not in _viewers or now>=_until:
                 if _driver in _viewers:_viewers.move_to_end(_driver)
                 _driver=next(iter(_viewers))
-                _until=now+4
+                _until=now+7
             if key!=_driver:
                 return reply(202,"Waiting for your camera turn")
-            await upstream("/map/renderer-flight",{"X-MCM8-Camera":",".join((key,dim,cx,cz,bearing,pitch,x,y,z))})
+            await upstream("/map/renderer-flight",{"X-MCM8-Camera":",".join((key,dim,cx,cz,str(round(float(bearing))),str(round(float(pitch))),x,y,z))})
             if cam["dimension"]!=dim or math.hypot(cam["x"]-pose[0],cam["z"]-pose[2])>4:
-                return reply(202,"Moving camera to your view; the terrain must already be loaded")
+                return reply(202,"Checking saved terrain and moving the camera...")
             async with httpx.AsyncClient(timeout=1.5,trust_env=False) as client:
                 res=await client.get("http://127.0.0.1:18963/frame?"+raw,headers={"X-MCM8-Drone":"1"})
             if res.status_code==204:return reply(202,"Rendering your view")

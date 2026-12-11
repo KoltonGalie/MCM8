@@ -18,6 +18,7 @@ import net.minecraft.world.phys.Vec3;
 final class MapCameras {
     record View(ResourceKey<Level> dimension, int x, int z, int bearing, int pitch, Vec3 lens, long seen) {}
     private volatile View flight;
+    private final SavedCameraChunks saved = new SavedCameraChunks();
     synchronized void requestFlight(String header, long now) {
         heartbeat(header, now);
         if (header == null || header.length() > 180) return;
@@ -36,8 +37,12 @@ final class MapCameras {
             || level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_SPECTATORSGENERATECHUNKS)) return;
         var lens = v.lens();
         var target = net.minecraft.core.BlockPos.containing(lens);
-        if (!level.getWorldBorder().isWithinBounds(target) || level.isOutsideBuildHeight(target)
-            || level.getChunkSource().getChunkNow(target.getX() >> 4, target.getZ() >> 4) == null
+        if (!level.getWorldBorder().isWithinBounds(target) || Math.abs(lens.y)>2048) return;
+        var lensChunk = new net.minecraft.world.level.ChunkPos(target);
+        var aimChunk = new net.minecraft.world.level.ChunkPos(v.x() >> 4, v.z() >> 4);
+        saved.request(level, lensChunk, now);
+        if (!aimChunk.equals(lensChunk)) saved.request(level, aimChunk, now);
+        if (level.getChunkSource().getChunkNow(target.getX() >> 4, target.getZ() >> 4) == null
             || level.getChunkSource().getChunkNow(v.x() >> 4,v.z() >> 4) == null) return;
         if (player.serverLevel() != level || player.distanceToSqr(lens) > 1)
             player.teleportTo(level,lens.x,lens.y,lens.z,135-v.bearing(),v.pitch());
@@ -71,7 +76,7 @@ final class MapCameras {
     }
 
     synchronized Map<UUID,View> current(long now) {
-        views.values().removeIf(view -> now-view.seen()>90*SECOND);
+        views.values().removeIf(view -> now-view.seen()>6*SECOND);
         return Map.copyOf(views);
     }
 
@@ -129,6 +134,8 @@ final class MapCameras {
     // Keep one encounter per player even when several map viewers share a sightline.
     private final Map<UUID, Long> lastVisible = new HashMap<>();
 
+    private final Map<UUID, Long> lastNotice = new HashMap<>();
+
     private static boolean canSeePlayer(View view, Vec3 lens, ServerPlayer player) {
         if (player.isSpectator()) return false;
         Vec3 eye = player.getEyePosition();
@@ -154,6 +161,7 @@ final class MapCameras {
         long now = System.nanoTime();
         lastVisible.values().removeIf(last -> now - last >= 30 * SECOND);
         moveRenderer(server, now);
+        lastNotice.values().removeIf(last -> now - last >= 300 * SECOND);
         var active=current(now);
         var rendered=new HashSet<UUID>();
         for(var entry:active.entrySet()) {
@@ -172,7 +180,8 @@ final class MapCameras {
             for(var player:level.players()) if(player.distanceToSqr(pos)<64*64) nearby.add(player);
             if(nearby.isEmpty()) continue;
             for (var player : nearby) {
-                if (canSeePlayer(v, pos, player) && lastVisible.put(player.getUUID(), now) == null) {
+                if (canSeePlayer(v, pos, player) && lastVisible.put(player.getUUID(), now) == null
+                    && lastNotice.putIfAbsent(player.getUUID(), now) == null) {
                     player.sendSystemMessage(net.minecraft.network.chat.Component.literal("You feel a presence...")
                         .withStyle(net.minecraft.ChatFormatting.GRAY, net.minecraft.ChatFormatting.ITALIC));
                 }
