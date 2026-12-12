@@ -11,7 +11,7 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
     public static final int MAX_MANIFEST = 1024 * 1024;
     public static final int MAX_FILES = 1024;
     public static final long MAX_BATCH = 1024L * 1024 * 1024;
-    public static final long MAX_MOD_SIZE = 128L * 1024 * 1024;
+    public static final long MAX_MOD_SIZE = 160L * 1024 * 1024;
     public static final long MAX_CONFIG_SIZE = 8L * 1024 * 1024;
     static final String DIORAMA_CONFIG = "diorama/config.json";
     static final String FTB_CHUNKS_CONFIG = "config/ftbchunks-client.snbt";
