@@ -56,7 +56,10 @@ public final class PackTransaction {
             pack.source(entry, source);
             if (!includeOptional && entry.optional()) continue;
             if (entry.initial()) {
-                if ((!entry.config() || current.revision().isBlank())
+                // A mod preset may arrive long after a player first joined the pack.
+                // Keep launcher and shader defaults restricted to the first sync.
+                if ((!entry.config() || current.revision().isBlank()
+                        || PackManifest.SPATIAL_GUI_DEFAULT.equals(entry.target()))
                         && !initialized.contains(entry.target().toLowerCase(Locale.ROOT))
                         && (entry.optionDefaults() || !Files.exists(safe(entry.target()), LinkOption.NOFOLLOW_LINKS))) out.add(entry);
                 continue;

@@ -1,9 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-10
+> 最后更新：2026-12-14
 
 ## MCM8 fork
+
+### One-time Spatial GUI preset in 0.3.39
+
+Packs can add a missing Spatial GUI preset on a later revision without taking ownership of player settings. See the [release notes](releases/0.3.39.md).
 
 ### Pack recovery in 0.3.31
 

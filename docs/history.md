@@ -2863,3 +2863,5 @@ Dedicated Linux sampling fixture and browser regressions covered player equipmen
 - **0.3.26** — Preserved live terrain during tile replacement and rendered close-up snow layer edges across saved chunk borders. Verified delayed tile responses in Chrome and snow face visibility in the Java suite.
 
 - **0.3.31** — Pack rollback preserves locally rewritten settings. Verified the Windows Prism client synchronized a single missing required JAR, relaunched into a dedicated server, and cleared the journal after joining. The Gradle build and 195 tests passed.
+
+- **0.3.39** - Added an exact default path for Spatial GUI, including returning players. Verified with Gradle build (198 tests), an isolated Linux 1.21.1 NeoForge 21.1.265 server and a separate client.

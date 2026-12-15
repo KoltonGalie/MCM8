@@ -186,6 +186,30 @@ class PackSecurityTest {
     }
 
     @Test
+    void spatialGuiPresetIsMissingOnlyEvenOnPackUpgrades(@TempDir Path root) throws IOException {
+        var tx = new PackTransaction(root);
+        String path = "config/spatial-gui.json5";
+        String url = ORIGIN + "/preset";
+        String digest = "1".repeat(64);
+        var preset = entry("default", path, url, digest, 32);
+        var pack = manifest(preset);
+        assertEquals(List.of(preset), tx.changes(pack, ORIGIN, false));
+        tx.setState(new PackTransaction.State(ORIGIN.toString(), "previous", List.of(), true, false));
+        assertEquals(List.of(preset), tx.changes(pack, ORIGIN, false));
+        Files.createDirectories(root.resolve("config"));
+        Files.writeString(root.resolve(path), "{seenScreens: []}");
+        assertTrue(tx.changes(pack, ORIGIN, false).isEmpty());
+        tx.apply(ORIGIN.toString(), pack, ORIGIN, true, false, e -> fail(), s -> fail());
+        assertEquals("{seenScreens: []}", Files.readString(root.resolve(path)));
+        assertTrue(tx.state().files().isEmpty());
+        assertTrue(tx.state().initialized().contains(path));
+        Files.delete(root.resolve(path));
+        assertTrue(tx.changes(pack, ORIGIN, false).isEmpty());
+        assertThrows(IOException.class, () -> manifest(entry("config", path, url, digest, 32)));
+        assertThrows(IOException.class, () -> manifest(entry("default", "config/other.json5", url, digest, 32)));
+    }
+
+    @Test
     void defaultsNeverOverwritePlayerChoicesAndDeletedAssetsStayDeleted(@TempDir Path root) throws IOException {
         var tx = new PackTransaction(root);
         String iris = "config/iris.properties", shader = "shaderpacks/Example.zip";

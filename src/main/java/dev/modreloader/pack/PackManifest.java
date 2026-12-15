@@ -13,6 +13,7 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
     public static final long MAX_BATCH = 1024L * 1024 * 1024;
     public static final long MAX_MOD_SIZE = 160L * 1024 * 1024;
     public static final long MAX_CONFIG_SIZE = 8L * 1024 * 1024;
+    static final String SPATIAL_GUI_DEFAULT = "config/spatial-gui.json5";
     static final String DIORAMA_CONFIG = "diorama/config.json";
     static final String FTB_CHUNKS_CONFIG = "config/ftbchunks-client.snbt";
     private static final Gson JSON = new Gson();
@@ -60,9 +61,10 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                     throw new IOException("Invalid or duplicate pack file.");
                 boolean validTarget = switch (file.kind()) {
                     case "default" -> file.size <= MAX_CONFIG_SIZE && Set.of("config/iris.properties",
-                            "options.txt").contains(file.target());
+                            "options.txt", SPATIAL_GUI_DEFAULT).contains(file.target());
                     case "config" -> file.size <= MAX_CONFIG_SIZE
-                            && ((file.target.startsWith("config/") && !file.target.equals("config/iris.properties"))
+                            && ((file.target.startsWith("config/") && !file.target.equals("config/iris.properties")
+                                    && !file.target.equals(SPATIAL_GUI_DEFAULT))
                                 || DIORAMA_CONFIG.equals(file.target));
                     case "asset" -> file.target.matches("(shaderpacks|resourcepacks)/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.zip");
                     default -> file.target.matches("mods/[A-Za-z0-9_][A-Za-z0-9_+. ()-]{0,199}\\.jar");
