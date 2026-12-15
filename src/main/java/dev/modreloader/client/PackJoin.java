@@ -96,7 +96,7 @@ public final class PackJoin {
                         mc.execute(() -> {
                             if (mc.screen != screen) return;
                             boolean prism = Relauncher.canReopenForUpdate(mc.gameDirectory.toPath());
-                            var prompt = new ClientUpdateScreen(installed, offer.version(), data.ip, minimum, required, prism,
+                            var prompt = new ClientUpdateScreen(installed, offer.version(), data.ip, minimum, required, prism, offer.notes(),
                                     remember -> {
                                         try {
                                             Files.createDirectories(policy.getParent());
@@ -105,6 +105,7 @@ public final class PackJoin {
                                             var active = ModList.get().getModFileById("modreloader").getFile().getFilePath();
                                             screen.installing = true;
                                             screen.message = "Downloading and verifying MCM8 " + offer.version() + "…";
+                                            screen.hint = prism ? "Minecraft will restart, then check the server pack." : "Reopen this instance after Minecraft closes.";
                                             mc.setScreen(screen);
                                             Relauncher.updateAndRejoin(mc, offer, active, data.ip, why -> error(mc, parent, why));
                                         } catch (IOException | RuntimeException e) { error(mc, parent, e.getMessage()); }
@@ -141,7 +142,8 @@ public final class PackJoin {
                     throw new IOException("MCM8 updates itself from GitHub. Remove its JAR from this server's client pack.");
                 boolean sameServer = state.server().equals(endpoint.toString());
                 boolean optional = sameServer && state.optional();
-                List<PackManifest.Entry> changed = tx.changes(manifest, endpoint, optional);
+                boolean hasExtras = manifest.files().stream().anyMatch(PackManifest.Entry::optional);
+                var changed = tx.changes(manifest, endpoint, optional);
                 boolean requiresRelaunch = PackTransaction.requiresRelaunch(state, manifest, optional, changed);
                 boolean mapConflict = tx.hasLocalMapConflict(changed, state);
                 boolean freshMatch = changed.isEmpty() && state.files().isEmpty()
@@ -153,15 +155,27 @@ public final class PackJoin {
                                 .filter(PackManifest.Entry::initial).map(e -> e.target().toLowerCase(java.util.Locale.ROOT)))
                                 .distinct().toList()));
                 }
+                boolean ready = !requiresRelaunch && (tx.matches(state, endpoint.toString(), manifest, optional) || freshMatch);
+                boolean automatic = sameServer && state.trusted() && !mapConflict;
+                var requiredFiles = optional && hasExtras ? changed.stream().filter(e -> !e.optional()).toList() : changed;
+                var standard = ready || automatic ? null : PackReview.plan(tx, state, manifest, requiredFiles, false);
+                var available = changed;
+                if (standard != null && hasExtras && !optional) {
+                    var recommended = new PackManifest(manifest.schema(), manifest.revision(),
+                            manifest.files().stream().filter(PackManifest.Entry::optional).toList());
+                    available = java.util.stream.Stream.concat(changed.stream(),
+                            tx.changes(recommended, endpoint, true).stream()).toList();
+                }
+                var extrasPlan = !hasExtras || standard == null ? null : PackReview.plan(tx, state, manifest, available, true);
                 mc.execute(() -> {
                     if (mc.screen != screen) return;
-                    if (!requiresRelaunch && (tx.matches(state, endpoint.toString(), manifest, optional)
-                            || freshMatch)) {
+                    if (ready) {
                         connect(parent, mc, address, data, quickPlay);
-                    } else if (sameServer && state.trusted() && !mapConflict) {
+                    } else if (automatic) {
                         install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional, false);
                     } else {
-                        mc.setScreen(new PackConsent(parent, data.ip, manifest, state.files(), mapConflict, optional, (trust, extras) ->
+                        mc.setScreen(new PackConsent(parent, data.ip, state.revision(), manifest.revision(),
+                                standard, extrasPlan, mapConflict, optional, (trust, extras) ->
                                 install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, trust, extras, mapConflict)));
                     }
                 });
@@ -195,13 +209,19 @@ public final class PackJoin {
     private static void install(Minecraft mc, Screen parent, ServerAddress address, ServerData data,
                                 boolean quickPlay, URI endpoint, PackManifest manifest, PackTransaction tx,
                                 boolean trusted, boolean optional, boolean approveMapReplacement) {
-        var screen = new Status(parent, "Preparing server pack…");
+        var screen = new Status(parent, "Checking files and backing up changes…");
         screen.installing = true;
         mc.setScreen(screen);
         Thread.startVirtualThread(() -> {
             try {
                 var changed = tx.changes(manifest, endpoint, optional);
                 boolean restart = PackTransaction.requiresRelaunch(tx.state(), manifest, optional, changed);
+                mc.execute(() -> {
+                    screen.hint = restart ? "Minecraft will restart and rejoin automatically." : "Joining without a restart.";
+                    screen.info = (trusted ? "Trusted pack · " : "Server pack · ") + data.ip;
+                    screen.total = changed.size();
+                    screen.size = PackReview.amount(changed.stream().mapToLong(PackManifest.Entry::size).sum());
+                });
                 tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, approveMapReplacement, entry -> {
                     if (entry.config() || entry.asset()) return;
                     var installed = ModList.get().getModFileById(entry.id());
@@ -214,14 +234,15 @@ public final class PackJoin {
                                 throw new IllegalStateException("Unmanaged mod already uses ID " + entry.id());
                         } catch (IOException failure) { throw new IllegalStateException(failure.getMessage(), failure); }
                     }
-                }, message -> mc.execute(() -> screen.message = message));
+                }, message -> mc.execute(() -> screen.progress(message)));
                 if (!restart) {
                     tx.finish();
                     mc.execute(() -> connect(parent, mc, address, data, quickPlay));
                     return;
                 }
                 mc.execute(() -> {
-                    screen.message = "Restarting to apply the server pack…";
+                    screen.message = "Pack installed. Restarting Minecraft…";
+                    screen.hint = "Keep your launcher open. MCM8 will rejoin for you.";
                     Relauncher.saveAndRestartAsync(mc, "MCM8 server pack", () -> {
                         Files.writeString(tx.safe(RESUME), data.ip);
                     }, reason -> {
@@ -369,6 +390,9 @@ public final class PackJoin {
     private static final class Status extends Screen {
         private final Screen parent;
         private String message;
+        private String hint = "Checking what this server needs before joining.";
+        private String info = "", size = "";
+        private int completed, total;
         private boolean installing;
 
         Status(Screen parent, String message) {
@@ -377,12 +401,33 @@ public final class PackJoin {
             this.message = message;
         }
 
+        void progress(String update) {
+            message = update;
+            if (update.startsWith("Downloading ")) completed = Math.min(total, completed + 1);
+            else completed = total + 1;
+        }
+
         @Override public void onClose() { if (!installing) minecraft.setScreen(parent); }
 
         @Override
-        public void render(GuiGraphics gui, int x, int y, float tick) {
-            super.render(gui, x, y, tick);
-            gui.drawCenteredString(font, message, width / 2, height / 2, -1);
+        public void render(GuiGraphics gui, int mx, int my, float tick) {
+            super.render(gui, mx, my, tick);
+            int x = width / 2, y = height / 2, w = Math.min(380, width - 24);
+            gui.fill(x-w/2-5, y-53, x+w/2+5, y+52, 0xe5102029);
+            gui.drawCenteredString(font, font.plainSubstrByWidth(info.isEmpty() ? "MCM8" : info, w), x, y-43, 0x82e6cf);
+            String label = message;
+            if (total > 0 && completed > 0 && completed <= total) {
+                gui.drawCenteredString(font, "Downloading and verifying · " + completed + "/" + total + " · " + size, x, y-25, -1);
+                label = message.substring(message.indexOf(" · ")+3);
+                label = label.substring(label.lastIndexOf('/')+1);
+            }
+            gui.drawCenteredString(font, font.plainSubstrByWidth(label, w), x, y-9, -1);
+            if (total > 0) {
+                gui.fill(x-w/2, y+8, x+w/2, y+12, 0xff324851);
+                gui.fill(x-w/2, y+8, x-w/2 + w * Math.max(0, completed-1) / total, y+12, 0xff71dfbf);
+            }
+            gui.drawCenteredString(font, font.plainSubstrByWidth(hint, w), x, y+22, 0xd6e2e8);
+            if (!installing) gui.drawCenteredString(font, "Esc to cancel", x, y+36, 0xa6b5bc);
         }
     }
 }

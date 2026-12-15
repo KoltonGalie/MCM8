@@ -5,6 +5,13 @@ MCM8 can download and activate compatible mods while Minecraft is running. The
 Installed tab can also pause and resume supported client event listeners for the
 current session. The NoRestart hot-add command `/modreloader add` remains available.
 
+## Joining a server with a pack
+
+1. Join from Multiplayer. If MCM8 offers its own update, read **What's new** and choose **Update and rejoin** in Prism. **Later** continues with your installed version when the server allows it.
+2. Review the server address, changes and download size. Hover over a file for its path and details. **All files** also shows current files, skipped recommendations and local settings. Turning recommendations on or off updates the totals.
+3. **Install once** asks again for future changes. **Trust and install** allows future pack changes and automatic restarts for that server. Only accept packs from people you trust. Mods run with Minecraft's permissions.
+4. Keep Prism open. MCM8 backs up files it replaces, downloads and verifies the changes, then restarts Minecraft and rejoins when needed. A separate MCM8 update may mean two restarts. A matching pack goes straight through.
+
 Prism players can enable enhanced live installs from **Browse mods → Set up Java → Review download**.
 Review the JetBrains source and SHA-512, then choose **Allow and continue**. MCM8 downloads
 the pinned Java 21 build or reuses its managed installation, saves the running game and asks

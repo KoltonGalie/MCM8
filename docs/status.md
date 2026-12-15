@@ -5,6 +5,10 @@
 
 ## MCM8 fork
 
+### Clearer pack reviews and updater notes in 0.3.40
+
+The client previews file changes and download size, shows verification progress, and explains relaunch and reconnect. The updater displays the selected GitHub release notes. See the [release notes](releases/0.3.40.md).
+
 ### One-time Spatial GUI preset in 0.3.39
 
 Packs can add a missing Spatial GUI preset on a later revision without taking ownership of player settings. See the [release notes](releases/0.3.39.md).

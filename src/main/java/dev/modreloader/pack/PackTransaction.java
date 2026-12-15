@@ -89,6 +89,10 @@ public final class PackTransaction {
         return !state.revision().equals(pack.revision()) && selected.size() != state.files().size();
     }
 
+    boolean removable(Owned entry) throws IOException {
+        return entry.sha256().equals(hash(safe(entry.target())));
+    }
+
     private static boolean mapSettings(PackManifest.Entry entry) {
         return "config".equals(entry.kind()) && (PackManifest.DIORAMA_CONFIG.equals(entry.target())
                 || PackManifest.FTB_CHUNKS_CONFIG.equals(entry.target()));
@@ -182,7 +186,7 @@ public final class PackTransaction {
         for (Owned entry : owned.values()) {
             Path target = safe(entry.target());
             if (kept.contains(target)) continue;
-            if (entry.sha256().equals(hash(target))) actions.add(new Change(entry.target(), entry.sha256(), null));
+            if (removable(entry)) actions.add(new Change(entry.target(), entry.sha256(), null));
         }
         for (var entry : chosen) {
             Owned old = owned.get(entry.id());
@@ -219,6 +223,7 @@ public final class PackTransaction {
                 Files.deleteIfExists(temporary);
             }
         }
+        if (!actions.isEmpty()) progress.accept("Applying verified files…");
         for (int i = 0; i < actions.size(); i++) {
             var action = actions.get(i);
             if (!"options.txt".equals(action.target())) continue;

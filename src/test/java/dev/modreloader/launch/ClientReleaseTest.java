@@ -11,6 +11,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ClientReleaseTest {
+    @Test void onlyShowNotesForTheSelectedStableRelease() {
+        var stable = tag("0.3.40").replace("\"prerelease\"", "\"body\":\"# MCM8 0.3.40\\n**Pack changes** and [details](https://example.org) §aOK\",\"prerelease\"");
+        var release = ClientRelease.select("[" + stable + "," + tag("0.3.41").replace("false","true") + "]");
+        assertEquals("Pack changes and details OK", release.notes());
+        assertEquals("", ClientRelease.select("[" + tag("0.3.40") + "]").notes());
+        assertEquals(1500, ClientRelease.plainNotes("x".repeat(6000)).length());
+    }
+
     String tag(String v) {
         String name = "mcm8-1.21.1-" + v + ".jar";
         return """

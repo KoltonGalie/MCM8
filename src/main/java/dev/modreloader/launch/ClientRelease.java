@@ -17,7 +17,23 @@ import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 import dev.modreloader.pack.PackHttp;
 
 /** Release coordinates come only from the upstream GitHub repository. */
-public record ClientRelease(String version, URI url, int size, String sha256) {
+public record ClientRelease(String version, URI url, int size, String sha256, String notes) {
+    public ClientRelease(String version, URI url, int size, String sha256) {
+        this(version, url, size, sha256, "");
+    }
+
+    // Show GitHub's published notes as bounded, inert text. Never interpret links or Minecraft formatting.
+    static String plainNotes(String body) {
+        String cleaned = body.substring(0, Math.min(4096, body.length()))
+                .replaceAll("(?m)^#+[ ]*MCM8[ v0-9.]*\\r?$", "")
+                .replaceAll("(?m)^#+[ ]*", "")
+                .replaceAll("\\[([^\\]\\n]{1,160})\\]\\([^\\)\\n]{1,512}\\)", "$1")
+                .replaceAll("[§\\p{Cf}][0-9a-fA-FkmnorKLMNOR]?", "")
+                .replaceAll("[\\p{Cc}&&[^\\n]]", " ")
+                .replace("**", "").replace("`", "")
+                .replaceAll(" *\\n\\s*", "\n").strip();
+        return cleaned.length() <= 1500 ? cleaned : cleaned.substring(0, 1499) + "…";
+    }
     private static final String REPO = "KoltonGalie/MCM8";
     private static final URI FEED = URI.create("https://api.github.com/repos/" + REPO + "/releases?per_page=30");
     private static final Set<String> CDN = Set.of("release-assets.githubusercontent.com", "objects.githubusercontent.com");
@@ -71,7 +87,10 @@ public record ClientRelease(String version, URI url, int size, String sha256) {
                 long size = asset.get("size").getAsLong();
                 if (digest.matches("sha256:[0-9a-f]{64}") && size > 0 && size <= 32 * 1024 * 1024
                         && (best == null || newer(version, best.version))) {
-                    best = new ClientRelease(version, URI.create(url), (int)size, digest.substring(7));
+                    var body = release.get("body");
+                    String notes = body != null && body.isJsonPrimitive() && body.getAsJsonPrimitive().isString()
+                            ? plainNotes(body.getAsString()) : "";
+                    best = new ClientRelease(version, URI.create(url), (int)size, digest.substring(7), notes);
                 }
             }
         }
