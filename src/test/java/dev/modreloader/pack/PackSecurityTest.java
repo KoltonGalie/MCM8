@@ -83,7 +83,8 @@ class PackSecurityTest {
                     "https://minecraft.example/file", "0".repeat(64), 2 * 1024 * 1024, "1"));
         }
         assertEquals(300, parse(files).files().size());
-        for (int i = 300; i < 304; i++) {
+        for (int i = 300; i < 322; i++) {
+            if (i == 321) assertEquals(321, parse(files).files().size());
             files.add(new PackManifest.Entry("test-" + i, "required", "mods/test-" + i + ".jar",
                     "https://minecraft.example/file", "0".repeat(64), PackManifest.MAX_MOD_SIZE, "1"));
         }

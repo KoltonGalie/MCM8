@@ -53,8 +53,7 @@ final class ServerWeb {
                             || !Files.isRegularFile(pack) || Files.isSymbolicLink(pack)) return null;
                     byte[] bytes;
                     try (var in = Files.newInputStream(pack)) { bytes = in.readNBytes(PackManifest.MAX_MANIFEST + 1); }
-                    PackManifest.parse(bytes);
-                    return bytes;
+                    return PackManifest.forDiscovery(bytes);
                 }, "application/json");
             });
             if (map != null) http.createContext("/map/", map::handle);

@@ -1,9 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-14
+> 最后更新：2026-12-15
 
 ## MCM8 fork
+
+### Large pack sync in 0.3.41
+
+The client and server accept up to 4 GiB across 1,024 entries. The server advertises a minimum client of 0.3.41 for manifests above 1 GiB. See the [dedicated server guide](guides/dedicated-server.md) for individual limits.
 
 ### Clearer pack reviews and updater notes in 0.3.40
 
@@ -188,7 +192,7 @@ the profile to its previous files with no empty Simple RPC config left behind.
 ### First-join pack sync 0.3.2
 
 The standard first-join policy includes Simple RPC, SDRP, and FancyMenu
-macOS icons. A manifest may contain up to 1,024 files and 1 GiB. An
+macOS icons. Version 0.3.2 supported up to 1,024 files and 1 GiB. An
 isolated Linux server served a staging manifest over HTTPS. The packaged
 client transaction verified tracked files, left personal options intact,
 and rolled back successfully. The final modpack still needs a clean

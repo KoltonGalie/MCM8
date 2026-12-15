@@ -2865,3 +2865,5 @@ Dedicated Linux sampling fixture and browser regressions covered player equipmen
 - **0.3.31** — Pack rollback preserves locally rewritten settings. Verified the Windows Prism client synchronized a single missing required JAR, relaunched into a dedicated server, and cleared the journal after joining. The Gradle build and 195 tests passed.
 
 - **0.3.39** - Added an exact default path for Spatial GUI, including returning players. Verified with Gradle build (198 tests), an isolated Linux 1.21.1 NeoForge 21.1.265 server and a separate client.
+
+- **0.3.41** - Raised the client and dedicated-server pack budget to 4 GiB. On 2026-12-15, ./gradlew.bat --offline build passed 204 tests with Java 21. An isolated NeoForge 21.1.265 server on Java 25 loaded a saved world, served an exact 4 GiB fixture with a minimum client of 0.3.41 and refused one extra byte. A Java 21 harness using the packaged transaction and a 256 MiB heap verified 32 downloads over local HTTPS, a clean rejoin and rollback. No interactive game client was used.

@@ -10,7 +10,9 @@ import java.util.*;
 public record PackManifest(int schema, String revision, List<Entry> files) {
     public static final int MAX_MANIFEST = 1024 * 1024;
     public static final int MAX_FILES = 1024;
-    public static final long MAX_BATCH = 1024L * 1024 * 1024;
+    static final long LEGACY_BATCH = 1L << 30;
+    public static final long MAX_BATCH = 4L << 30;
+    private static final String LARGE_PACK_CLIENT = "0.3.41";
     public static final long MAX_MOD_SIZE = 160L * 1024 * 1024;
     public static final long MAX_CONFIG_SIZE = 8L * 1024 * 1024;
     static final String SPATIAL_GUI_DEFAULT = "config/spatial-gui.json5";
@@ -38,6 +40,19 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                     && field.getAsString().matches("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}")) return field.getAsString();
         } catch (RuntimeException invalid) { throw new IOException("Invalid MCM8 pack manifest.", invalid); }
         throw new IOException("Invalid minimum MCM8 client version.");
+    }
+
+    /** Older clients read the required version before applying their 1 GiB parser limit. */
+    public static byte[] forDiscovery(byte[] bytes) throws IOException {
+        PackManifest pack = parse(bytes);
+        if (pack.files.stream().mapToLong(Entry::size).sum() <= LEGACY_BATCH) return bytes;
+        String minimum = minimumClient(bytes);
+        if (minimum != null && !dev.modreloader.launch.ClientRelease.newer(LARGE_PACK_CLIENT, minimum)) return bytes;
+        var document = com.google.gson.JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+        document.addProperty("minimumMcm8Version", LARGE_PACK_CLIENT);
+        byte[] response = document.toString().getBytes(StandardCharsets.UTF_8);
+        if (response.length > MAX_MANIFEST) throw new IOException("Pack manifest exceeds the size limit.");
+        return response;
     }
 
     public static PackManifest parse(byte[] bytes) throws IOException {
@@ -74,7 +89,7 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                 https(file.url);
                 total += file.size;
             }
-            if (total > MAX_BATCH) throw new IOException("Pack exceeds the download budget.");
+            if (total > MAX_BATCH) throw new IOException("Pack exceeds the 4 GiB download limit.");
             return new PackManifest(pack.schema, pack.revision, List.copyOf(pack.files));
         } catch (JsonParseException | IllegalArgumentException e) {
             throw new IOException("Invalid pack manifest.", e);

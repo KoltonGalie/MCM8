@@ -65,6 +65,7 @@ public record PackReview(List<Row> changes, List<Row> all, int adds, int updates
     public static String amount(long bytes) {
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0);
-        return String.format(Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
+        if (bytes < 1L << 30) return String.format(Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
+        return String.format(Locale.ROOT, "%.2f GiB", bytes / (double) (1L << 30));
     }
 }
