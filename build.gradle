@@ -144,6 +144,11 @@ neoForge {
     runs {
         client {
             client()
+            if (providers.gradleProperty('verifyPackSummary').isPresent()) {
+                gameDirectory = file('build/pack-summary-preview')
+                systemProperty 'modreloader.verifyPackSummary', 'true'
+                environment 'ALSOFT_DRIVERS', 'null'
+            }
             if (providers.gradleProperty('worldInstallCheck').isPresent()) {
                 gameDirectory = file(providers.gradleProperty('worldInstallDirectory').get())
                 systemProperty 'modreloader.worldInstallCheck', providers.gradleProperty('worldInstallCheck').get()

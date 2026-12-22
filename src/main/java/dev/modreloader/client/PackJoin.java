@@ -174,7 +174,7 @@ public final class PackJoin {
                     } else if (automatic) {
                         install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional, false);
                     } else {
-                        mc.setScreen(new PackConsent(parent, data.ip, state.revision(), manifest.revision(),
+                        mc.setScreen(new PackConsent(parent, data.ip, state.revision(), manifest.revision(), manifest.summary(),
                                 standard, extrasPlan, mapConflict, optional, (trust, extras) ->
                                 install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, trust, extras, mapConflict)));
                     }
@@ -209,19 +209,13 @@ public final class PackJoin {
     private static void install(Minecraft mc, Screen parent, ServerAddress address, ServerData data,
                                 boolean quickPlay, URI endpoint, PackManifest manifest, PackTransaction tx,
                                 boolean trusted, boolean optional, boolean approveMapReplacement) {
-        var screen = new Status(parent, "Checking files and backing up changes…");
-        screen.installing = true;
+        var screen = new Status(parent, "Checking files and backing up changes…", manifest.summary());
         mc.setScreen(screen);
         Thread.startVirtualThread(() -> {
             try {
                 var changed = tx.changes(manifest, endpoint, optional);
                 boolean restart = PackTransaction.requiresRelaunch(tx.state(), manifest, optional, changed);
-                mc.execute(() -> {
-                    screen.hint = restart ? "Minecraft will restart and rejoin automatically." : "Joining without a restart.";
-                    screen.info = (trusted ? "Trusted pack · " : "Server pack · ") + data.ip;
-                    screen.total = changed.size();
-                    screen.size = PackReview.amount(changed.stream().mapToLong(PackManifest.Entry::size).sum());
-                });
+                mc.execute(() -> screen.plan(data.ip, trusted, restart, changed));
                 tx.apply(endpoint.toString(), manifest, endpoint, trusted, optional, approveMapReplacement, entry -> {
                     if (entry.config() || entry.asset()) return;
                     var installed = ModList.get().getModFileById(entry.id());
@@ -387,8 +381,9 @@ public final class PackJoin {
                 Component.literal("Back"), Component.literal("Close")));
     }
 
-    private static final class Status extends Screen {
+    static final class Status extends Screen {
         private final Screen parent;
+        private final PackSummary notes;
         private String message;
         private String hint = "Checking what this server needs before joining.";
         private String info = "", size = "";
@@ -396,10 +391,27 @@ public final class PackJoin {
         private boolean installing;
 
         Status(Screen parent, String message) {
+            this(parent, message, null);
+        }
+
+        Status(Screen parent, String message, String summary) {
             super(Component.literal("MCM8"));
             this.parent = parent;
             this.message = message;
+            this.installing = summary != null;
+            this.notes = new PackSummary(summary == null ? "" : summary);
         }
+
+        void plan(String host, boolean trusted, boolean restart, List<PackManifest.Entry> changed) {
+            hint = restart ? "Minecraft will restart and rejoin automatically." : "Joining without a restart.";
+            info = (trusted ? "Trusted pack · " : "Server pack · ") + host;
+            total = changed.size();
+            size = PackReview.amount(changed.stream().mapToLong(PackManifest.Entry::size).sum());
+        }
+
+        private int span() { return Math.min(380, width - 24); }
+        @Override protected void init() { notes.layout(font, span(), height - 117); }
+        @Override public Component getNarrationMessage() { return notes.narration(title); }
 
         void progress(String update) {
             message = update;
@@ -412,9 +424,11 @@ public final class PackJoin {
         @Override
         public void render(GuiGraphics gui, int mx, int my, float tick) {
             super.render(gui, mx, my, tick);
-            int x = width / 2, y = height / 2, w = Math.min(380, width - 24);
-            gui.fill(x-w/2-5, y-53, x+w/2+5, y+52, 0xe5102029);
-            gui.drawCenteredString(font, font.plainSubstrByWidth(info.isEmpty() ? "MCM8" : info, w), x, y-43, 0x82e6cf);
+            int x = width / 2, y = (height + notes.height()) / 2, w = span();
+            int noteY = y - 30 - notes.height();
+            gui.fill(x-w/2-5, y-53-notes.height(), x+w/2+5, y+52, 0xe5102029);
+            gui.drawCenteredString(font, font.plainSubstrByWidth(info.isEmpty() ? "MCM8" : info, w), x, y-43-notes.height(), 0x82e6cf);
+            notes.draw(gui, font, x-w/2, noteY, w);
             String label = message;
             if (total > 0 && completed > 0 && completed <= total) {
                 gui.drawCenteredString(font, "Downloading and verifying · " + completed + "/" + total + " · " + size, x, y-25, -1);
@@ -428,6 +442,7 @@ public final class PackJoin {
             }
             gui.drawCenteredString(font, font.plainSubstrByWidth(hint, w), x, y+22, 0xd6e2e8);
             if (!installing) gui.drawCenteredString(font, "Esc to cancel", x, y+36, 0xa6b5bc);
+            notes.tooltip(gui, font, x-w/2, noteY, w, mx, my);
         }
     }
 }

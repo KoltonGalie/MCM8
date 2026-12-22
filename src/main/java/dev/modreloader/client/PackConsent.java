@@ -12,6 +12,7 @@ import java.util.function.BiConsumer;
 final class PackConsent extends Screen {
     private final Screen parent;
     private final String server, revisions;
+    private final PackSummary notes;
     private final BiConsumer<Boolean, Boolean> accepted;
     private final PackReview standard, extras;
     private final boolean mapConflict;
@@ -19,11 +20,12 @@ final class PackConsent extends Screen {
     private boolean optional, showAll;
     private Button prev, next, toggle;
 
-    PackConsent(Screen parent, String server, String previous, String revision,
+    PackConsent(Screen parent, String server, String previous, String revision, String summary,
                 PackReview standard, PackReview extras, boolean mapConflict, boolean optional,
                 BiConsumer<Boolean, Boolean> accepted) {
         super(Component.literal(previous.isBlank() ? "Set up the server pack" : "Review pack changes"));
         this.server = server;
+        this.notes = new PackSummary(summary);
         revisions = previous.isBlank() ? revision : previous + " → " + revision;
         this.parent = parent;
         this.standard = standard;
@@ -35,7 +37,9 @@ final class PackConsent extends Screen {
 
     private PackReview plan() { return optional && extras != null ? extras : standard; }
     private List<PackReview.Row> list() { return showAll ? plan().all() : plan().changes(); }
-    private int rows() { return Math.max(1, (height - (mapConflict ? 179 : 167)) / 23); }
+    private int listSpace() { return height - (mapConflict ? 174 : 162); }
+    private int rows() { return Math.max(1, (listSpace() - notes.height()) / 23); }
+    @Override public Component getNarrationMessage() { return notes.narration(title); }
     private int pages() { return Math.max(1, (list().size()+rows()-1)/rows()); }
     private int span() { return Math.min(476, width-16); }
     private void move(int to) {
@@ -52,22 +56,24 @@ final class PackConsent extends Screen {
     @Override protected void init() {
         int left = (width-span())/2, right = left+span(), mid = width/2;
         int bottom = height-26;
+        notes.layout(font, span(), Math.min(50, listSpace() - 23));
+        int tools = 42 + notes.height();
         int unit = Math.min(128, (span()-8)/3);
         button("Install once", mid-unit*3/2-4, bottom, unit, () -> accepted.accept(false, optional))
                 .setTooltip(Tooltip.create(Component.literal("Ask me before future pack changes.")));
         button("Trust and install", mid-unit/2, bottom, unit, () -> accepted.accept(true, optional))
                 .setTooltip(Tooltip.create(Component.literal("Allow future pack updates and restarts for this server.")));
         button("Cancel", mid-unit/2+unit+4, bottom, unit, this::onClose);
-        toggle = button("", left, 42, 75, () -> { showAll = !showAll; move(0); });
+        toggle = button("", left, tools, 75, () -> { showAll = !showAll; move(0); });
         if (extras != null) {
             addRenderableWidget(Button.builder(extrasLabel(), b -> {
                 optional = !optional;
                 b.setMessage(extrasLabel());
                 move(0);
-            }).bounds(left+78, 42, 119, 20).build());
+            }).bounds(left+78, tools, 119, 20).build());
         }
-        prev = button("<", right-97, 42, 20, () -> move(page-1));
-        next = button(">", right-20, 42, 20, () -> move(page+1));
+        prev = button("<", right-97, tools, 20, () -> move(page-1));
+        next = button(">", right-20, tools, 20, () -> move(page+1));
         move(page);
     }
 
@@ -89,13 +95,14 @@ final class PackConsent extends Screen {
         gui.drawCenteredString(font, fit(server, span()), mid, 17, -1);
         String summary = p.adds()+" new   "+p.updates()+" updated   "+p.removals()+" removed   "+PackReview.amount(p.bytes());
         gui.drawCenteredString(font, fit(summary, span()), mid, 30, 0xdceafa);
-        gui.drawCenteredString(font, (page+1) + "/" + pages(), right-48, 48, -1);
+        notes.draw(gui, font, left, 42, span());
+        gui.drawCenteredString(font, (page+1) + "/" + pages(), right-48, 48 + notes.height(), -1);
         var entries = list();
         String hover = my < 28 ? server + "\nPack " + revisions : null;
-        if (entries.isEmpty()) gui.drawCenteredString(font, "No downloads needed for this selection.", mid, 71, 0xbcd1dc);
+        if (entries.isEmpty()) gui.drawCenteredString(font, "No downloads needed for this selection.", mid, 71 + notes.height(), 0xbcd1dc);
         for (int i = 0; i < rows() && page*rows()+i < entries.size(); i++) {
             var e = entries.get(page*rows()+i);
-            int y = 65 + i*23;
+            int y = 65 + notes.height() + i*23;
             boolean over = mx >= left && mx < right && my >= y && my < y+22;
             gui.fill(left,y,right,y+22,over ? 0xee294451 : 0xc20e1c26);
             int color = switch (e.action()) {
@@ -121,5 +128,6 @@ final class PackConsent extends Screen {
         if (hover != null && mx >= left && mx < right) {
             gui.renderTooltip(font, font.split(Component.literal(hover), Math.min(width/2-22,260)),mx,my);
         }
+        notes.tooltip(gui, font, left, 42, span(), mx, my);
     }
 }

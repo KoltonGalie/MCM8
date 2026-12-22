@@ -2,12 +2,28 @@ package dev.modreloader.pack;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-public record PackManifest(int schema, String revision, List<Entry> files) {
+public record PackManifest(int schema, String revision, List<Entry> files, String summary) {
+    public PackManifest(int schema, String revision, List<Entry> files) {
+        this(schema, revision, files, "");
+    }
+
+    // A server note is optional display text, never a Minecraft component or a sync instruction.
+    public PackManifest {
+        if (summary == null || summary.length() > 160 || summary.codePoints().anyMatch(c ->
+                c == '§' || Character.isISOControl(c) || Character.getType(c) == Character.FORMAT
+                || Character.getType(c) == Character.SURROGATE || c == 0x2028 || c == 0x2029)) {
+            summary = "";
+        } else {
+            summary = summary.strip();
+        }
+    }
+
     public static final int MAX_MANIFEST = 1024 * 1024;
     public static final int MAX_FILES = 1024;
     static final long LEGACY_BATCH = 1L << 30;
@@ -58,7 +74,13 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
     public static PackManifest parse(byte[] bytes) throws IOException {
         if (bytes.length > MAX_MANIFEST) throw new IOException("Pack manifest exceeds its size limit.");
         try {
-            PackManifest pack = JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), PackManifest.class);
+            var document = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
+            if (!document.isJsonObject()) throw new IOException("Invalid MCM8 pack manifest.");
+            var note = document.getAsJsonObject().get("summary");
+            if (note != null && (!note.isJsonPrimitive() || !note.getAsJsonPrimitive().isString())) {
+                document.getAsJsonObject().remove("summary");
+            }
+            PackManifest pack = JSON.fromJson(document, PackManifest.class);
             if (pack == null || pack.schema != 1 || pack.revision == null
                     || !pack.revision.matches("[A-Za-z0-9_.-]{1,80}") || pack.files == null)
                 throw new IOException("Invalid MCM8 pack manifest.");
@@ -90,7 +112,7 @@ public record PackManifest(int schema, String revision, List<Entry> files) {
                 total += file.size;
             }
             if (total > MAX_BATCH) throw new IOException("Pack exceeds the 4 GiB download limit.");
-            return new PackManifest(pack.schema, pack.revision, List.copyOf(pack.files));
+            return new PackManifest(pack.schema, pack.revision, List.copyOf(pack.files), pack.summary);
         } catch (JsonParseException | IllegalArgumentException e) {
             throw new IOException("Invalid pack manifest.", e);
         }

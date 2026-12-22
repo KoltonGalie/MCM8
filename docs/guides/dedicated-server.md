@@ -28,10 +28,13 @@ play.example.net\:25565=https://packs.example.net/.well-known/mcm8/25565.json
 
 Set `config/mcm8-pack.json` on the dedicated server. Update the `revision` whenever the pack changes and publish using an atomic rename. Wait until the corresponding server mods are active before advertising them to clients. Server-only files stay off the manifest. The installed server mods and this reviewed manifest are separate administrator responsibilities.
 
+Add an optional `summary` alongside `revision` to tell players what changed. Write a single public line of up to 160 UTF-16 code units. Omit formatting codes, control characters and private information. MCM8 0.3.42 and newer show the text as server notes during review and installation, including trusted updates. The game narrator can read it with the screen title. Earlier clients ignore the field. Editing this text alone leaves the download plan and restart decision unchanged.
+
 ```json
 {
   "schema": 1,
   "revision": "2026-12-07.1",
+  "summary": "New railway quests and two extra train stations to explore.",
   "files": [
     {
       "id": "examplemod",

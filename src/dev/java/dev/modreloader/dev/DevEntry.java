@@ -69,6 +69,9 @@ public final class DevEntry {
     }
 
     private static void installChecks() {
+        if (Boolean.getBoolean("modreloader.verifyPackSummary")) {
+            dev.modreloader.client.PackSummaryCheck.start();
+        }
         if (Boolean.getBoolean("modreloader.verifyRelaunchPlan")) {
             RelaunchCheck.start();
         }

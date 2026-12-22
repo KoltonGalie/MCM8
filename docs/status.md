@@ -1,9 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-15
+> 最后更新：2026-12-22
 
 ## MCM8 fork
+
+### Server pack notes in 0.3.42
+
+The pack review and download screens display a short summary from the server, including during trusted updates. See [release notes](releases/0.3.42.md) and the [dedicated server guide](guides/dedicated-server.md). Pack schema and minimum version rules are unchanged.
 
 ### Large pack sync in 0.3.41
 
