@@ -67,6 +67,12 @@ public final class PackTransaction {
             if (entry.config() && !configAllowed(entry.target()))
                 throw new IOException("Allow this config locally before syncing: " + entry.target());
             Path path = safe(entry.target());
+            // These two mods persist zoom, icon visibility and other per-player settings
+            // during play. Compare the last installed preset to the server's pin first.
+            if (mapSettings(entry) && current.server().equals(source.toString())
+                    && current.files().contains(new Owned(entry.id(), entry.target(), entry.sha256()))
+                    && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(path) > 0 && Files.size(path) <= PackManifest.MAX_CONFIG_SIZE) continue;
             if (!matchesInstalled(entry.target(), path, entry.sha256())) out.add(entry);
         }
         return out;
@@ -74,6 +80,17 @@ public final class PackTransaction {
 
     public boolean matches(State state, String server, PackManifest pack, boolean includeOptional) {
         return state.server().equals(server) && state.revision().equals(pack.revision()) && state.optional() == includeOptional;
+    }
+
+    public boolean readyToJoin(State state, String server, PackManifest pack, boolean optional,
+                               List<PackManifest.Entry> changed) throws IOException {
+        if (!state.server().equals(server) || state.optional() != optional
+                || requiresRelaunch(state, pack, optional, changed)) return false;
+        if (!state.revision().equals(pack.revision())) {
+            if (state.files().isEmpty()) return false;
+            setState(new State(server, pack.revision(), state.files(), state.trusted(), optional, state.initialized()));
+        }
+        return true;
     }
 
     public static boolean requiresRelaunch(State state, PackManifest pack, boolean optional,
@@ -96,6 +113,16 @@ public final class PackTransaction {
     private static boolean mapSettings(PackManifest.Entry entry) {
         return "config".equals(entry.kind()) && (PackManifest.DIORAMA_CONFIG.equals(entry.target())
                 || PackManifest.FTB_CHUNKS_CONFIG.equals(entry.target()));
+    }
+
+    private static boolean trustedMapUpdate(State previous, String server, PackManifest.Entry entry) {
+        return previous.trusted() && previous.server().equals(server) && mapSettings(entry)
+                && previous.files().stream().anyMatch(old -> old.id().equals(entry.id())
+                && old.target().equals(entry.target()) && !old.sha256().equals(entry.sha256()));
+    }
+
+    public boolean requiresMapReview(List<PackManifest.Entry> changes, State previous, String server) throws IOException {
+        return hasLocalMapConflict(changes.stream().filter(e -> !trustedMapUpdate(previous, server, e)).toList(), previous);
     }
 
     private boolean matchesInstalled(String relative, Path path, String expected) throws IOException {
@@ -174,6 +201,7 @@ public final class PackTransaction {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !entry.optionDefaults()) {
                 Owned old = owned.get(entry.id());
                 if (!(replaceLocalMapSettings && mapSettings(entry))
+                        && !trustedMapUpdate(previous, server, entry)
                         && (old == null || !safe(old.target()).equals(target) || !matchesInstalled(entry.target(), target, old.sha256())))
                     throw new IOException("Conflicts with an unmanaged or locally changed file: " + entry.target());
             }
@@ -204,10 +232,18 @@ public final class PackTransaction {
         }
         int fileNumber = 0;
         for (var entry : changed) {
-            progress.accept("Downloading " + ++fileNumber + "/" + changed.size() + " · " + entry.target());
+            Path cache = staged(entry.sha256());
+            boolean reuse = new Owned(entry.id(), entry.target(), entry.sha256()).equals(owned.get(entry.id()))
+                    && Files.isRegularFile(cache, LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(cache) == entry.size() && entry.sha256().equals(hash(cache));
+            progress.accept((reuse ? "Restoring " : "Downloading ") + ++fileNumber + "/" + changed.size() + " · " + entry.target());
             Path temporary = Files.createTempFile(work, "download-", ".part");
             try {
-                PackHttp.download(manifest.source(entry, source), entry, temporary);
+                if (reuse) {
+                    Files.copy(cache, temporary, StandardCopyOption.REPLACE_EXISTING);
+                    if (Files.size(temporary) != entry.size() || !entry.sha256().equals(hash(temporary)))
+                        throw new IOException("Cached file changed during restore: " + entry.target());
+                } else PackHttp.download(manifest.source(entry, source), entry, temporary);
                 if (!entry.config()) {
                     try (var zip = new java.util.zip.ZipFile(temporary.toFile())) {
                         if (!zip.entries().hasMoreElements()) throw new IOException("Empty pack archive.");
@@ -218,7 +254,7 @@ public final class PackTransaction {
                         })) throw new IOException("Pack archive has unsafe entries: " + entry.target());
                     }
                 }
-                replace(temporary, staged(entry.sha256()));
+                replace(temporary, cache);
             } finally {
                 Files.deleteIfExists(temporary);
             }

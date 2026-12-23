@@ -1,9 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-22
+> 最后更新：2026-12-23
 
 ## MCM8 fork
+
+### Trusted rejoins in 0.3.43
+
+The client keeps local FTB Chunks and Diorama settings when the server preset is unchanged. Revised managed presets on a trusted endpoint update with backups. See the [release notes](releases/0.3.43.md) and [dedicated server guide](guides/dedicated-server.md).
 
 ### Server pack notes in 0.3.42
 

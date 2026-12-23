@@ -167,7 +167,9 @@ MCM8 0.3.25 supports `default` entries for `config/iris.properties` and `options
 
 Use `asset` entries for ZIP files directly inside `shaderpacks/` or `resourcepacks/`. Supply exact versions, SHA-256 hashes and approved HTTPS downloads. Assets can be used at the player's discretion. Updates preserve existing copies and do not reinstall an asset the player removed. Distribute only files you have permission to share, or link to an approved official source. For Euphoria Patcher, distribute the official base shader and let the patcher build the variants locally.
 
-Use `config` for admin-managed settings like the FTB Chunks or Diorama minimap. If an update would replace locally changed minimap settings, MCM8 asks for approval and backs up the previous file. Existing clients need 0.3.25 before joining via a manifest with the new kinds. The private staging manifest can use these kinds directly. The legacy admin import panel still needs corresponding support.
+Use `config` for admin-managed settings like the FTB Chunks or Diorama minimap. Since 0.3.43, a client keeps local map changes while the same server advertises the same managed preset. To update the preset, keep its ID and target and publish the new file and hash. Clients that chose **Trust and install** for that exact endpoint back up the previous file and apply the revised preset automatically. Replacing local edits without trust or taking over an unmanaged minimap file still requires approval.
+
+Existing clients need 0.3.25 before joining via a manifest with the new kinds. The private staging manifest can use these kinds directly. The legacy admin import panel still needs corresponding support.
 
 ## Client self-updates
 

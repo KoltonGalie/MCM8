@@ -144,8 +144,7 @@ public final class PackJoin {
                 boolean optional = sameServer && state.optional();
                 boolean hasExtras = manifest.files().stream().anyMatch(PackManifest.Entry::optional);
                 var changed = tx.changes(manifest, endpoint, optional);
-                boolean requiresRelaunch = PackTransaction.requiresRelaunch(state, manifest, optional, changed);
-                boolean mapConflict = tx.hasLocalMapConflict(changed, state);
+                boolean mapConflict = tx.requiresMapReview(changed, state, endpoint.toString());
                 boolean freshMatch = changed.isEmpty() && state.files().isEmpty()
                         && manifest.files().stream().noneMatch(PackManifest.Entry::optional);
                 if (freshMatch && !tx.matches(state, endpoint.toString(), manifest, optional)) {
@@ -155,7 +154,7 @@ public final class PackJoin {
                                 .filter(PackManifest.Entry::initial).map(e -> e.target().toLowerCase(java.util.Locale.ROOT)))
                                 .distinct().toList()));
                 }
-                boolean ready = !requiresRelaunch && (tx.matches(state, endpoint.toString(), manifest, optional) || freshMatch);
+                boolean ready = freshMatch || tx.readyToJoin(state, endpoint.toString(), manifest, optional, changed);
                 boolean automatic = sameServer && state.trusted() && !mapConflict;
                 var requiredFiles = optional && hasExtras ? changed.stream().filter(e -> !e.optional()).toList() : changed;
                 var standard = ready || automatic ? null : PackReview.plan(tx, state, manifest, requiredFiles, false);
@@ -415,7 +414,7 @@ public final class PackJoin {
 
         void progress(String update) {
             message = update;
-            if (update.startsWith("Downloading ")) completed = Math.min(total, completed + 1);
+            if (update.startsWith("Downloading ") || update.startsWith("Restoring ")) completed = Math.min(total, completed + 1);
             else completed = total + 1;
         }
 
@@ -431,7 +430,8 @@ public final class PackJoin {
             notes.draw(gui, font, x-w/2, noteY, w);
             String label = message;
             if (total > 0 && completed > 0 && completed <= total) {
-                gui.drawCenteredString(font, "Downloading and verifying · " + completed + "/" + total + " · " + size, x, y-25, -1);
+                String action = message.startsWith("Restoring ") ? "Restoring verified files" : "Downloading and verifying";
+                gui.drawCenteredString(font, action + " · " + completed + "/" + total + " · " + size, x, y-25, -1);
                 label = message.substring(message.indexOf(" · ")+3);
                 label = label.substring(label.lastIndexOf('/')+1);
             }
