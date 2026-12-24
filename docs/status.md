@@ -1,9 +1,13 @@
 # 项目状态
 
 > **唯一状态源。** 每次会话先读这里；改状态只改这里，不要在各处复制。过程记录见 [history.md](history.md)。
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 ## MCM8 fork
+
+### JEI bookmarks in 0.3.44
+
+Both automatic rejoin paths keep the selected server name. The client recovers pins from the earlier address-only profile once per profile pair. See the [release notes](releases/0.3.44.md) and [recovery details](guides/dedicated-server.md#jei-bookmarks).
 
 ### Trusted rejoins in 0.3.43
 

@@ -171,6 +171,14 @@ Use `config` for admin-managed settings like the FTB Chunks or Diorama minimap. 
 
 Existing clients need 0.3.25 before joining via a manifest with the new kinds. The private staging manifest can use these kinds directly. The legacy admin import panel still needs corresponding support.
 
+## JEI bookmarks
+
+Since 0.3.44, MCM8 preserves the selected server name and address across pack restarts and client updates. When an older client left only the address, MCM8 looks it up in the local server list. The address still determines where the client connects.
+
+On a managed join, MCM8 asks JEI for the paths of the saved server and the earlier address-only entry. If they differ, it appends missing pins from the address-only file to the saved profile, keeping the existing order. Before changing anything it saves the original bookmark files under `modreloader/jei-recovery/<pair>/originals-*/` inside the instance. The address-only file stays intact. The `complete` marker prevents removed pins from returning on later joins.
+
+Recovery supports JEI version 2 bookmark files up to 2 MiB. Unsupported formats are skipped. Local bookmarks and backups stay on each player's computer. Leave `config/jei/world/` out of pack manifests.
+
 ## Client self-updates
 
 MCM8 0.3.30 and later checks its official GitHub releases after discovering a server pack and before syncing files. Keep MCM8 out of the client manifest. The updater checks the release asset's SHA-256, size, NeoForge mod ID, version and required client dependencies. A server can declare a minimum with a top-level field such as `"minimumMcm8Version": "0.3.30"`. Older clients without the updater cannot interpret that field.

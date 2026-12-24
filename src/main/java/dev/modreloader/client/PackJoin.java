@@ -107,7 +107,7 @@ public final class PackJoin {
                                             screen.message = "Downloading and verifying MCM8 " + offer.version() + "…";
                                             screen.hint = prism ? "Minecraft will restart, then check the server pack." : "Reopen this instance after Minecraft closes.";
                                             mc.setScreen(screen);
-                                            Relauncher.updateAndRejoin(mc, offer, active, data.ip, why -> error(mc, parent, why));
+                                            Relauncher.updateAndRejoin(mc, offer, active, RejoinTarget.encode(data), why -> error(mc, parent, why));
                                         } catch (IOException | RuntimeException e) { error(mc, parent, e.getMessage()); }
                                     }, () -> {
                                         if (required) mc.setScreen(parent);
@@ -169,7 +169,7 @@ public final class PackJoin {
                 mc.execute(() -> {
                     if (mc.screen != screen) return;
                     if (ready) {
-                        connect(parent, mc, address, data, quickPlay);
+                        connectManaged(parent, mc, address, data, quickPlay);
                     } else if (automatic) {
                         install(mc, parent, address, data, quickPlay, endpoint, manifest, tx, true, optional, false);
                     } else {
@@ -230,14 +230,14 @@ public final class PackJoin {
                 }, message -> mc.execute(() -> screen.progress(message)));
                 if (!restart) {
                     tx.finish();
-                    mc.execute(() -> connect(parent, mc, address, data, quickPlay));
+                    mc.execute(() -> connectManaged(parent, mc, address, data, quickPlay));
                     return;
                 }
                 mc.execute(() -> {
                     screen.message = "Pack installed. Restarting Minecraft…";
                     screen.hint = "Keep your launcher open. MCM8 will rejoin for you.";
                     Relauncher.saveAndRestartAsync(mc, "MCM8 server pack", () -> {
-                        Files.writeString(tx.safe(RESUME), data.ip);
+                        Files.writeString(tx.safe(RESUME), RejoinTarget.encode(data));
                     }, reason -> {
                         try {
                             Files.deleteIfExists(tx.safe(RESUME));
@@ -264,24 +264,20 @@ public final class PackJoin {
                 var tx = new PackTransaction(mc.gameDirectory.toPath());
                 var ticket = tx.safe(UPDATE + "rejoin.txt");
                 if (Files.isRegularFile(ticket)) {
-                    var lines = Files.size(ticket) <= 4096 ? Files.readAllLines(ticket) : List.<String>of();
-                    Files.delete(ticket);
-                    if (lines.size() == 2 && lines.getFirst().equals(runtimeVersion()) && ServerAddress.isValidAddress(lines.get(1))) {
-                        String host = lines.get(1);
+                    var target = RejoinTarget.take(mc, ticket, runtimeVersion());
+                    if (target != null) {
                         Files.deleteIfExists(tx.safe(UPDATE + "attempt.txt"));
                         ModReloader.LOGGER.info("[MCM8] Resuming server pack preflight after updating to {}", runtimeVersion());
-                        begin(mc.screen, mc, ServerAddress.parseString(host), new ServerData(host, host, ServerData.Type.OTHER), false);
+                        begin(mc.screen, mc, ServerAddress.parseString(target.address()), target.serverData(), false);
                         return;
                     }
                 }
                 var file = tx.safe(RESUME);
                 if (Files.isRegularFile(file)) {
-                    String address = Files.size(file) < 1024 ? Files.readString(file) : "";
-                    Files.delete(file);
-                    if (ServerAddress.isValidAddress(address)) {
-                        resuming = address;
-                        connect(mc.screen, mc, ServerAddress.parseString(address),
-                                new ServerData(address, address, ServerData.Type.OTHER), false);
+                    var target = RejoinTarget.take(mc, file, null);
+                    if (target != null) {
+                        resuming = target.address();
+                        connectManaged(mc.screen, mc, ServerAddress.parseString(target.address()), target.serverData(), false);
                     } else {
                         restoreAfterExit(mc, mc.screen);
                     }
@@ -366,6 +362,11 @@ public final class PackJoin {
                 mc.execute(() -> error(mc, parent, "Pack recovery needed. The backup and transaction journal were kept."));
             }
         });
+    }
+
+    private static void connectManaged(Screen parent, Minecraft mc, ServerAddress addr, ServerData data, boolean quickPlay) {
+        if (mc.level == null) JeiBookmarks.recover(mc.gameDirectory.toPath(), data.name, data.ip);
+        connect(parent, mc, addr, data, quickPlay);
     }
 
     private static void connect(Screen parent, Minecraft mc, ServerAddress addr, ServerData data, boolean quickPlay) {

@@ -69,6 +69,9 @@ public final class DevEntry {
     }
 
     private static void installChecks() {
+        if (Boolean.getBoolean("modreloader.verifyJeiRejoin")) {
+            dev.modreloader.client.JeiRejoinCheck.start();
+        }
         if (Boolean.getBoolean("modreloader.verifyPackSummary")) {
             dev.modreloader.client.PackSummaryCheck.start();
         }

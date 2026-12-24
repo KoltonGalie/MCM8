@@ -282,7 +282,7 @@ public final class Relauncher {
         return PrismRelaunch.launcher().flatMap(exe -> PrismRelaunch.instance(game, exe)).isPresent();
     }
 
-    public static void updateAndRejoin(Minecraft mc, ClientRelease release, Path installed, String address, Consumer<String> failure) {
+    public static void updateAndRejoin(Minecraft mc, ClientRelease release, Path installed, String rejoinTarget, Consumer<String> failure) {
         if (!RESTARTING.compareAndSet(false, true)) {
             failure.accept("Another restart is in progress.");
             return;
@@ -302,7 +302,7 @@ public final class Relauncher {
                 net.neoforged.fml.ModList.get().getMods().forEach(mod -> versions.put(mod.getModId(), mod.getVersion().toString()));
                 release.download(stage, versions);
                 ModReloader.LOGGER.info("[MCM8] Verified official client release {} for installation after exit", release.version());
-                Files.writeString(job.resolve("rejoin.txt"), release.version() + "\n" + address);
+                Files.writeString(job.resolve("rejoin.txt"), release.version() + "\n" + rejoinTarget);
                 var command = new ArrayList<>(List.of(executable().toString(), "-cp", PrismRelaunch.installWorker(job).toString(),
                         SelfUpdateWorker.class.getName(), Long.toString(ProcessHandle.current().pid()), job.toString(),
                         name, before, release.sha256()));

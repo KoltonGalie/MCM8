@@ -144,6 +144,11 @@ neoForge {
     runs {
         client {
             client()
+            if (providers.gradleProperty('verifyJeiRejoin').isPresent()) {
+                gameDirectory = file('build/jei-rejoin-check')
+                systemProperty 'modreloader.verifyJeiRejoin', 'true'
+                environment 'ALSOFT_DRIVERS', 'null'
+            }
             if (providers.gradleProperty('verifyPackSummary').isPresent()) {
                 gameDirectory = file('build/pack-summary-preview')
                 systemProperty 'modreloader.verifyPackSummary', 'true'
